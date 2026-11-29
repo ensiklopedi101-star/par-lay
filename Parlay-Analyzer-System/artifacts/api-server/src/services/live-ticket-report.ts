@@ -35,15 +35,15 @@ async function loadTickets(): Promise<LiveTicketRow[]> {
 
 async function loadLegs(ticketIds: string[]): Promise<LiveTicketLegRow[]> {
   if (ticketIds.length === 0) return [];
-  const raw: Array<LiveTicketLegRow & { fixture_id: number | string | null }> = [];
+  const raw: Array<LiveTicketLegRow & { fixture_id: number | string | null; market?: string | null; selection?: string | null }> = [];
   for (let i = 0; i < ticketIds.length; i += 200) {
     const chunk = ticketIds.slice(i, i + 200);
     const { data, error } = await supabase
       .from("parlay_legs")
-      .select("parlay_id, odds, result, fixture_id")
+      .select("parlay_id, odds, result, fixture_id, market, selection")
       .in("parlay_id", chunk);
     if (error) throw new Error(`Gagal membaca parlay_legs: ${error.message}`);
-    raw.push(...((data ?? []) as unknown as Array<LiveTicketLegRow & { fixture_id: number | string | null }>));
+    raw.push(...((data ?? []) as unknown as Array<LiveTicketLegRow & { fixture_id: number | string | null; market?: string | null; selection?: string | null }>));
   }
   /* Tempelkan kick-off tiap leg agar pembangun laporan bisa membuang
    * tiket yang dicatat setelah laganya dimulai (uji look-ahead). */
@@ -59,8 +59,10 @@ async function loadLegs(ticketIds: string[]): Promise<LiveTicketLegRow[]> {
       kickoffByFixture.set(Number(f.fixture_id), f.fixture_date ?? null);
     }
   }
-  return raw.map(({ fixture_id, ...leg }) => ({
+  return raw.map(({ fixture_id, market, selection, ...leg }) => ({
     ...leg,
+    fixtureId: fixture_id ?? null,
+    marketLabel: selection ?? market ?? null,
     kickoffAt: fixture_id != null ? (kickoffByFixture.get(Number(fixture_id)) ?? null) : null,
   }));
 }

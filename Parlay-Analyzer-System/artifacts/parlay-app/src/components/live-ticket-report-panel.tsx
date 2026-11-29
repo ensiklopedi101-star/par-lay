@@ -105,6 +105,13 @@ export function LiveTicketReportPanel() {
                   pratinjau di atas; komposer kini menolak pertandingan yang sudah kick-off.
                 </p>
               )}
+              {data.generatedFrom.duplicateTickets > 0 && (
+                <p className="text-[11px] font-medium text-amber-500">
+                  {data.generatedFrom.duplicateTickets} tiket duplikat dikeluarkan dari statistik: komposisi
+                  identik tercatat berulang (bug perekam, diperbaiki 27 Nov 2026) — hanya pencatatan pertama
+                  yang dihitung, baris aslinya tetap tersimpan.
+                </p>
+              )}
               {data.generatedFrom.legacyTickets > 0 && (
                 <p className="text-[11px] text-muted-foreground">
                   {data.generatedFrom.legacyTickets} tiket lama (komposer lama) tidak dicampur ke laporan varian ini.

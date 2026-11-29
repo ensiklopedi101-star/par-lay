@@ -182,3 +182,27 @@ test("a manual Over leg settles with the combined leg label", () => {
   assert.equal(calculateResult(2, 1, label, null), "WIN");
   assert.equal(calculateResult(1, 0, label, null), "LOSS");
 });
+
+/* ─── Label ramah Indonesia (friendlyMarketLabel) — tiket tercatat ─── */
+
+test("friendly ML labels settle: tuan rumah / tim tamu / seri", () => {
+  assert.equal(calculateResult(2, 1, "Menang — Tuan Rumah (1X2)", null), "WIN");
+  assert.equal(calculateResult(1, 2, "Menang — Tuan Rumah (1X2)", null), "LOSS");
+  assert.equal(calculateResult(1, 2, "Menang — Tim Tamu (1X2)", null), "WIN");
+  assert.equal(calculateResult(2, 2, "Seri (1X2)", null), "WIN");
+  assert.equal(calculateResult(2, 1, "Seri (1X2)", null), "LOSS");
+});
+
+test("friendly BTTS labels settle: Ya / Tidak", () => {
+  assert.equal(calculateResult(2, 1, "Kedua Tim Cetak Gol — Ya", null), "WIN");
+  assert.equal(calculateResult(2, 0, "Kedua Tim Cetak Gol — Ya", null), "LOSS");
+  assert.equal(calculateResult(2, 0, "Kedua Tim Cetak Gol — Tidak", null), "WIN");
+  assert.equal(calculateResult(1, 1, "Kedua Tim Cetak Gol — Tidak", null), "LOSS");
+});
+
+test("friendly AH labels settle via handicap branch, not ML fallback", () => {
+  assert.equal(calculateResult(1, 1, "Asian Handicap — Tim Tamu +1.5", null), "WIN");
+  assert.equal(calculateResult(3, 0, "Asian Handicap — Tim Tamu +1.5", null), "LOSS");
+  assert.equal(calculateResult(1, 1, "Asian Handicap — Tuan Rumah 0", null), "PUSH");
+  assert.equal(calculateResult(2, 1, "Asian Handicap — Tuan Rumah -0.5", null), "WIN");
+});

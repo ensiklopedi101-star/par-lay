@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { recordVariantTickets, ticketSignature } from "./ticket-recorder";
+import { friendlyMarketLabel } from "../lib/quant/market-label";
 
 /**
  * Supabase palsu minimal untuk ticket-recorder: meniru rantai
@@ -48,10 +49,17 @@ function makeFakeSupabase() {
   return { client: { from: (t: string) => query(t) } as any, parlays, legs };
 }
 
+/*
+ * Label yang BENAR-BENAR ditulis produksi adalah keluaran
+ * friendlyMarketLabel (Indonesia). Fixture lama memakai label Inggris
+ * ("Home Win", "BTTS Yes") yang kebetulan dipahami parser Inggris —
+ * di situlah bug duplikat 27 Nov 2026 lolos dari tes ini.
+ */
 const FRIENDLY: Record<string, string> = {
-  "TOT:over:2.5": "Over 2.5 Goals",
-  "BTTS:yes": "BTTS Yes",
-  "ML:home": "Home Win",
+  "TOT:over:2.5": friendlyMarketLabel("TOT:over:2.5"),
+  "BTTS:yes": friendlyMarketLabel("BTTS:yes"),
+  "ML:home": friendlyMarketLabel("ML:home"),
+  "AH:away:1.5": friendlyMarketLabel("AH:away:1.5"),
 };
 
 function fakeTicket(marketKeys: string[]): any {
@@ -103,7 +111,23 @@ test("tiket tercatat dengan generated_by MARKET_FIRST dan leg prediction_id null
   assert.equal(fake.parlays[0]!["generated_by"], "MARKET_FIRST_UTAMA");
   assert.equal(fake.legs.length, 2);
   assert.equal(fake.legs[0]!["prediction_id"], null);
-  assert.equal(fake.legs[0]!["market"], "Over 2.5 Goals");
+  assert.equal(fake.legs[0]!["market"], "Over 2.5 Gol");
+});
+
+test("dedupe bekerja untuk label ramah Indonesia campuran ML/BTTS/AH (regresi 27 Nov 2026)", async () => {
+  const fake = makeFakeSupabase();
+  const now = new Date("2026-11-27T04:00:00Z");
+  const legs = ["ML:home", "BTTS:yes", "AH:away:1.5", "TOT:over:2.5"];
+  const first = await recordVariantTickets(fakeVariants(legs), { supabase: fake.client, now });
+  assert.equal(first.recorded.length, 1);
+  /* Putaran notifikasi berikutnya (±4 jam kemudian) menyusun tiket sama. */
+  const second = await recordVariantTickets(fakeVariants(legs), {
+    supabase: fake.client,
+    now: new Date("2026-11-27T08:00:00Z"),
+  });
+  assert.equal(second.recorded.length, 0);
+  assert.match(second.skipped.find((s) => s.variant === "utama")!.reason, /sama persis/);
+  assert.equal(fake.parlays.length, 1);
 });
 
 test("isi sama di hari yang sama tidak dicatat dua kali; isi berubah tercatat baru", async () => {

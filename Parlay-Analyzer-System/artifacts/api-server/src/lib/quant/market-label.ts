@@ -38,6 +38,49 @@ export function friendlyMarketLabel(marketKey: string): string {
   return key.replace(/[:_]/g, " ");
 }
 
+const fmtFriendlyLine = (n: number): string => String(n);
+
+/**
+ * Kebalikan `friendlyMarketLabel`: label ramah → kunci engine kanonik.
+ *
+ * Mengapa ini ada (temuan live 27 Nov 2026): leg tiket tercatat menyimpan
+ * label ramah Indonesia ("Menang — Tuan Rumah (1X2)", "Asian Handicap —
+ * Tim Tamu +1.5", "Kedua Tim Cetak Gol — Ya"), tetapi perekonstruksi
+ * tanda-tangan anti-duplikat memakai parser label Inggris
+ * (`marketKeyForLabel`) yang mengembalikan null untuk semuanya kecuali
+ * Totals. Akibatnya tanda tangan tiket lama tidak pernah cocok dengan
+ * tiket baru dan komposisi yang sama tercatat ulang setiap putaran
+ * notifikasi Telegram (±4 jam). Parser ini memahami persis format yang
+ * dihasilkan `friendlyMarketLabel`, ditambah varian Inggris warisan.
+ * Mengembalikan null bila tidak dikenal — pemanggil tidak boleh menebak.
+ */
+export function marketKeyForFriendlyLabel(label: string | null | undefined): string | null {
+  const text = String(label ?? "").trim();
+  if (!text) return null;
+  const lower = text.toLowerCase();
+
+  if (lower === "menang — tuan rumah (1x2)" || lower === "home win") return "ML:home";
+  if (lower === "menang — tim tamu (1x2)" || lower === "away win") return "ML:away";
+  if (lower === "seri (1x2)" || lower === "draw") return "ML:draw";
+  if (lower === "kedua tim cetak gol — ya" || lower === "btts yes") return "BTTS:yes";
+  if (lower === "kedua tim cetak gol — tidak" || lower === "btts no") return "BTTS:no";
+
+  const totals = lower.match(/^(over|under)\s+(\d+(?:\.\d+)?)/);
+  if (totals) return `TOT:${totals[1]}:${fmtFriendlyLine(Number(totals[2]))}`;
+
+  const handicap = lower.match(/^asian handicap\s+—\s+(tuan rumah|tim tamu)\s+([+-]?\d+(?:\.\d+)?)/)
+    ?? lower.match(/^asian handicap\s+(home|away)\s+([+-]?\d+(?:\.\d+)?)/);
+  if (handicap) {
+    const side = handicap[1] === "tuan rumah" || handicap[1] === "home" ? "home" : "away";
+    return `AH:${side}:${fmtFriendlyLine(Number(handicap[2]))}`;
+  }
+
+  const ht = lower.match(/^babak pertama\s+—\s+(over|under)\s+(\d+(?:\.\d+)?)/);
+  if (ht) return `HT:${ht[1]}:${fmtFriendlyLine(Number(ht[2]))}`;
+
+  return null;
+}
+
 /**
  * Panduan pengganti bila line rekomendasi tidak ada di aplikasi
  * pemilik sistem (Saba umumnya hanya memasang line utama ,5).
