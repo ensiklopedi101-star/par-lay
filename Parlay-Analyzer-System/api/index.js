@@ -59905,7 +59905,7 @@ function parlayLegMarketText(leg, teams = {}) {
 function calculateResult(homeGoals, awayGoals, bestMarket, predictionText, homeGoalsHT, awayGoalsHT) {
   const market = (bestMarket ?? "").toLowerCase().trim();
   const text = (predictionText ?? "").toLowerCase();
-  const isHalfTime = /\b(ht|half[\s-]?time|first[\s-]?half)\b/.test(market);
+  const isHalfTime = /\b(ht|half[\s-]?time|first[\s-]?half)\b/.test(market) || market.includes("babak pertama");
   const evaluatedHomeGoals = isHalfTime ? homeGoalsHT : homeGoals;
   const evaluatedAwayGoals = isHalfTime ? awayGoalsHT : awayGoals;
   if (evaluatedHomeGoals == null || evaluatedAwayGoals == null) return null;
@@ -59920,7 +59920,7 @@ function calculateResult(homeGoals, awayGoals, bestMarket, predictionText, homeG
     return settleAgainstLine(line - evaluatedTotal, line);
   }
   const marketWords = words(market);
-  const isBtts = /\bbtts\b/.test(marketWords) || /\bboth teams? (?:to )?score\b/.test(marketWords);
+  const isBtts = /\bbtts\b/.test(marketWords) || /\bboth teams? (?:to )?score\b/.test(marketWords) || marketWords.includes("kedua tim cetak gol");
   if (isBtts) {
     const wantsNo = /\b(no|not|tidak)\b/.test(marketWords) || /\bbtts\b[\s:_.-]*\bno\b/.test(text) || text.includes("tidak kedua tim mencetak");
     const bothTeamsScored = evaluatedHomeGoals > 0 && evaluatedAwayGoals > 0;
@@ -59942,13 +59942,13 @@ function calculateResult(homeGoals, awayGoals, bestMarket, predictionText, homeG
     }
     return selectedTeamWins(market, evaluatedHomeGoals, evaluatedAwayGoals) ? "WIN" : "LOSS";
   }
-  if (market.includes("home") || market === "1" || market === "1x2_home") {
+  if (market.includes("home") || market === "1" || market === "1x2_home" || market.includes("tuan rumah")) {
     return evaluatedHomeGoals > evaluatedAwayGoals ? "WIN" : "LOSS";
   }
-  if (market.includes("away") || market === "2" || market === "1x2_away") {
+  if (market.includes("away") || market === "2" || market === "1x2_away" || market.includes("tim tamu")) {
     return evaluatedAwayGoals > evaluatedHomeGoals ? "WIN" : "LOSS";
   }
-  if (market.includes("draw") || market === "x" || market === "1x2_draw") {
+  if (market.includes("draw") || market === "x" || market === "1x2_draw" || market.includes("seri (1x2)")) {
     return evaluatedHomeGoals === evaluatedAwayGoals ? "WIN" : "LOSS";
   }
   if (text.includes("menang") && (text.includes("home") || text.includes("tuan rumah"))) {
@@ -77654,6 +77654,7 @@ var init_telegram_format = __esm({
 var market_label_exports = {};
 __export(market_label_exports, {
   friendlyMarketLabel: () => friendlyMarketLabel,
+  marketKeyForFriendlyLabel: () => marketKeyForFriendlyLabel,
   substitutionHint: () => substitutionHint
 });
 function friendlyMarketLabel(marketKey2) {
@@ -77686,6 +77687,26 @@ function friendlyMarketLabel(marketKey2) {
   }
   return key.replace(/[:_]/g, " ");
 }
+function marketKeyForFriendlyLabel(label) {
+  const text = String(label ?? "").trim();
+  if (!text) return null;
+  const lower = text.toLowerCase();
+  if (lower === "menang \u2014 tuan rumah (1x2)" || lower === "home win") return "ML:home";
+  if (lower === "menang \u2014 tim tamu (1x2)" || lower === "away win") return "ML:away";
+  if (lower === "seri (1x2)" || lower === "draw") return "ML:draw";
+  if (lower === "kedua tim cetak gol \u2014 ya" || lower === "btts yes") return "BTTS:yes";
+  if (lower === "kedua tim cetak gol \u2014 tidak" || lower === "btts no") return "BTTS:no";
+  const totals = lower.match(/^(over|under)\s+(\d+(?:\.\d+)?)/);
+  if (totals) return `TOT:${totals[1]}:${fmtFriendlyLine(Number(totals[2]))}`;
+  const handicap = lower.match(/^asian handicap\s+—\s+(tuan rumah|tim tamu)\s+([+-]?\d+(?:\.\d+)?)/) ?? lower.match(/^asian handicap\s+(home|away)\s+([+-]?\d+(?:\.\d+)?)/);
+  if (handicap) {
+    const side = handicap[1] === "tuan rumah" || handicap[1] === "home" ? "home" : "away";
+    return `AH:${side}:${fmtFriendlyLine(Number(handicap[2]))}`;
+  }
+  const ht = lower.match(/^babak pertama\s+—\s+(over|under)\s+(\d+(?:\.\d+)?)/);
+  if (ht) return `HT:${ht[1]}:${fmtFriendlyLine(Number(ht[2]))}`;
+  return null;
+}
 function substitutionHint(marketKey2) {
   const parts = marketKey2.trim().toLowerCase().split(":");
   if (parts[0] !== "tot" || parts.length < 3) return null;
@@ -77701,9 +77722,11 @@ function substitutionHint(marketKey2) {
   }
   return null;
 }
+var fmtFriendlyLine;
 var init_market_label = __esm({
   "src/lib/quant/market-label.ts"() {
     "use strict";
+    fmtFriendlyLine = (n) => String(n);
   }
 });
 
@@ -78422,8 +78445,9 @@ async function recordVariantTickets(variants, options = {}) {
     }
     const legsByParlay = /* @__PURE__ */ new Map();
     const { marketKeyForLabel: marketKeyForLabel2 } = await Promise.resolve().then(() => (init_llm_ledger(), llm_ledger_exports));
+    const { marketKeyForFriendlyLabel: marketKeyForFriendlyLabel2 } = await Promise.resolve().then(() => (init_market_label(), market_label_exports));
     for (const leg of todaysLegs ?? []) {
-      const marketKey2 = marketKeyForLabel2(leg.selection ?? leg.market);
+      const marketKey2 = marketKeyForFriendlyLabel2(leg.selection ?? leg.market) ?? marketKeyForLabel2(leg.selection ?? leg.market);
       if (!marketKey2) continue;
       const list = legsByParlay.get(String(leg.parlay_id)) ?? [];
       list.push({ fixtureId: Number(leg.fixture_id), marketKey: marketKey2 });

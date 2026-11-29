@@ -17,6 +17,8 @@
  */
 
 import { PHASE3_TARGET_SETTLED } from "./ledger-report";
+import { marketKeyForLabel } from "./llm-ledger";
+import { marketKeyForFriendlyLabel } from "./quant/market-label";
 
 export const LIVE_VARIANTS = ["Utama", "Booster", "Jackpot"] as const;
 export type LiveVariant = (typeof LIVE_VARIANTS)[number];
@@ -38,6 +40,9 @@ export interface LiveTicketLegRow {
   result: string | null;
   /** Kick-off fixture leg ini (ISO), untuk uji pencatatan terlambat. */
   kickoffAt?: string | null;
+  /** Untuk tanda tangan anti-duplikat (fixture + label pasar leg). */
+  fixtureId?: number | string | null;
+  marketLabel?: string | null;
 }
 
 export interface LedgerProgressInput {
@@ -68,7 +73,7 @@ export interface VariantSlice {
 }
 
 export interface LiveTicketReport {
-  generatedFrom: { recordedTickets: number; legacyTickets: number; lateRecordedTickets: number };
+  generatedFrom: { recordedTickets: number; legacyTickets: number; lateRecordedTickets: number; duplicateTickets: number };
   variants: VariantSlice[];
   ledger: { settled: number; target: number; pct: number; withClose: number };
   verdict: string;
@@ -199,10 +204,36 @@ export function buildLiveTicketReport(
     });
   };
 
+  /*
+   * Tiket duplikat: komposisi identik (varian + himpunan fixture:pasar)
+   * yang tercatat lebih dari sekali. Perekam seharusnya menolaknya,
+   * tetapi bug label ramah (parser Inggris tidak memahami label
+   * Indonesia) membuat tiket yang sama tercatat ulang tiap putaran
+   * notifikasi hingga 27 Nov 2026 — satu kekalahan Jackpot terhitung
+   * 4–5 kali. Baris DB tidak dihapus (P7); laporan menghitung hanya
+   * pencatatan PERTAMA per tanda tangan dan melaporkan jumlah
+   * duplikatnya secara terbuka, sama seperti tiket look-ahead.
+   */
+  const ticketSignatureOf = (ticket: LiveTicketRow, variant: LiveVariant): string | null => {
+    const legs = legsByTicket.get(ticket.id) ?? [];
+    if (legs.length === 0) return null;
+    const parts: string[] = [];
+    for (const leg of legs) {
+      if (leg.fixtureId == null) return null;
+      const key = marketKeyForFriendlyLabel(leg.marketLabel) ?? marketKeyForLabel(leg.marketLabel);
+      parts.push(`${leg.fixtureId}:${key ?? (leg.marketLabel ?? "?").trim().toLowerCase()}`);
+    }
+    return `${variant}|${parts.sort().join(",")}`;
+  };
+
   const byVariant = new Map<LiveVariant, LiveTicketRow[]>();
   let legacyTickets = 0;
   let lateRecordedTickets = 0;
-  for (const ticket of tickets) {
+  let duplicateTickets = 0;
+  const seenSignatures = new Set<string>();
+  const chronological = tickets.slice().sort((a, b) =>
+    String(a.created_at ?? "").localeCompare(String(b.created_at ?? "")));
+  for (const ticket of chronological) {
     const variant = variantOfTicketName(ticket.parlay_name);
     if (!variant) {
       legacyTickets += 1;
@@ -211,6 +242,14 @@ export function buildLiveTicketReport(
     if (isLateRecorded(ticket)) {
       lateRecordedTickets += 1;
       continue;
+    }
+    const signature = ticketSignatureOf(ticket, variant);
+    if (signature) {
+      if (seenSignatures.has(signature)) {
+        duplicateTickets += 1;
+        continue;
+      }
+      seenSignatures.add(signature);
     }
     const list = byVariant.get(variant);
     if (list) list.push(ticket);
@@ -236,11 +275,16 @@ export function buildLiveTicketReport(
     verdict = `${totalSettled} tiket live settled. Bandingkan hit-rate aktual terhadap probabilitas yang dijanjikan (selisih kalibrasi) sebelum memercayai varian mana pun.`;
   }
 
+  if (duplicateTickets > 0) {
+    verdict += ` ${duplicateTickets} tiket duplikat (komposisi identik tercatat berulang) dikeluarkan dari statistik — hanya pencatatan pertama yang dihitung; baris aslinya tetap tersimpan di basis data.`;
+  }
+
   return {
     generatedFrom: {
       recordedTickets: variants.reduce((acc, v) => acc + v.recorded, 0),
       legacyTickets,
       lateRecordedTickets,
+      duplicateTickets,
     },
     variants,
     ledger: {

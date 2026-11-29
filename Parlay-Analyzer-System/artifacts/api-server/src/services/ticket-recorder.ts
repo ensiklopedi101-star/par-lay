@@ -110,8 +110,18 @@ export async function recordVariantTickets(
     }
     const legsByParlay = new Map<string, Array<{ fixtureId: number; marketKey: string }>>();
     const { marketKeyForLabel } = await import("../lib/llm-ledger");
+    const { marketKeyForFriendlyLabel } = await import("../lib/quant/market-label");
     for (const leg of (todaysLegs ?? []) as Array<{ parlay_id: string; fixture_id: number | string; market: string | null; selection: string | null }>) {
-      const marketKey = marketKeyForLabel(leg.selection ?? leg.market);
+      /*
+       * Leg tersimpan memakai label ramah Indonesia (friendlyMarketLabel);
+       * parser Inggris marketKeyForLabel mengembalikan null untuk ML/BTTS/AH
+       * ramah, sehingga tanda tangan lama tidak pernah cocok dan tiket yang
+       * sama tercatat ulang tiap putaran notifikasi (live 27 Nov 2026:
+       * Jackpot identik tercatat 4–5× sehari). Coba parser ramah dulu,
+       * warisan Inggris sebagai fallback.
+       */
+      const marketKey = marketKeyForFriendlyLabel(leg.selection ?? leg.market)
+        ?? marketKeyForLabel(leg.selection ?? leg.market);
       if (!marketKey) continue;
       const list = legsByParlay.get(String(leg.parlay_id)) ?? [];
       list.push({ fixtureId: Number(leg.fixture_id), marketKey });

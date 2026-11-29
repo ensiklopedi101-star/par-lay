@@ -139,7 +139,7 @@ export function calculateResult(
 ): SettlementOutcome | null {
   const market = (bestMarket ?? "").toLowerCase().trim();
   const text = (predictionText ?? "").toLowerCase();
-  const isHalfTime = /\b(ht|half[\s-]?time|first[\s-]?half)\b/.test(market);
+  const isHalfTime = /\b(ht|half[\s-]?time|first[\s-]?half)\b/.test(market) || market.includes("babak pertama");
   const evaluatedHomeGoals = isHalfTime ? homeGoalsHT : homeGoals;
   const evaluatedAwayGoals = isHalfTime ? awayGoalsHT : awayGoals;
   if (evaluatedHomeGoals == null || evaluatedAwayGoals == null) return null;
@@ -161,7 +161,10 @@ export function calculateResult(
    * label can be "BTTS No", "btts_no", "BTTS: No" or "Both Teams to Score - No".
    */
   const marketWords = words(market);
-  const isBtts = /\bbtts\b/.test(marketWords) || /\bboth teams? (?:to )?score\b/.test(marketWords);
+  const isBtts = /\bbtts\b/.test(marketWords)
+    || /\bboth teams? (?:to )?score\b/.test(marketWords)
+    /* Label ramah Indonesia dari friendlyMarketLabel: "Kedua Tim Cetak Gol — Ya/Tidak". */
+    || marketWords.includes("kedua tim cetak gol");
   if (isBtts) {
     const wantsNo = /\b(no|not|tidak)\b/.test(marketWords)
       || /\bbtts\b[\s:_.-]*\bno\b/.test(text)
@@ -193,14 +196,22 @@ export function calculateResult(
     return selectedTeamWins(market, evaluatedHomeGoals, evaluatedAwayGoals) ? "WIN" : "LOSS";
   }
 
-  /* 1x2 / Moneyline */
-  if (market.includes("home") || market === "1" || market === "1x2_home") {
+  /*
+   * 1x2 / Moneyline — termasuk label ramah Indonesia ("Menang — Tuan
+   * Rumah (1X2)", "Menang — Tim Tamu (1X2)", "Seri (1X2)"). Tanpa ini,
+   * leg ML tiket tercatat tidak pernah ter-settle (calculateResult
+   * mengembalikan null dan leg dibiarkan menggantung selamanya —
+   * temuan live 27 Nov 2026: 117 leg terbuka, Tiket Utama tidak pernah
+   * selesai dinilai). Cabang AH di atas berjalan lebih dulu, jadi
+   * "Asian Handicap — Tuan Rumah …" tidak tertangkap di sini.
+   */
+  if (market.includes("home") || market === "1" || market === "1x2_home" || market.includes("tuan rumah")) {
     return evaluatedHomeGoals > evaluatedAwayGoals ? "WIN" : "LOSS";
   }
-  if (market.includes("away") || market === "2" || market === "1x2_away") {
+  if (market.includes("away") || market === "2" || market === "1x2_away" || market.includes("tim tamu")) {
     return evaluatedAwayGoals > evaluatedHomeGoals ? "WIN" : "LOSS";
   }
-  if (market.includes("draw") || market === "x" || market === "1x2_draw") {
+  if (market.includes("draw") || market === "x" || market === "1x2_draw" || market.includes("seri (1x2)")) {
     return evaluatedHomeGoals === evaluatedAwayGoals ? "WIN" : "LOSS";
   }
 

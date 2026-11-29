@@ -103,3 +103,24 @@ test("tiket legacy dihitung terpisah dan tidak mengotori varian", () => {
   assert.equal(report.generatedFrom.legacyTickets, 1);
   assert.equal(report.generatedFrom.recordedTickets, 1);
 });
+
+test("tiket duplikat (komposisi identik, label ramah) dikeluarkan dari statistik", () => {
+  const first = ticket("d1", "Tiket Jackpot — 27/11/2026", "lost", 0.03);
+  const dupe = { ...ticket("d2", "Tiket Jackpot — 27/11/2026", "lost", 0.03), created_at: "2026-11-27T08:00:14Z" };
+  const other = ticket("d3", "Tiket Jackpot — 27/11/2026", "won", 0.03);
+  const legs: LiveTicketLegRow[] = [
+    { parlay_id: "d1", odds: 2.0, result: "LOSS", fixtureId: 11, marketLabel: "Asian Handicap — Tim Tamu +1.5" },
+    { parlay_id: "d1", odds: 2.0, result: "WIN", fixtureId: 12, marketLabel: "Over 2.5 Gol" },
+    { parlay_id: "d2", odds: 2.0, result: "LOSS", fixtureId: 11, marketLabel: "Asian Handicap — Tim Tamu +1.5" },
+    { parlay_id: "d2", odds: 2.0, result: "WIN", fixtureId: 12, marketLabel: "Over 2.5 Gol" },
+    { parlay_id: "d3", odds: 2.0, result: "WIN", fixtureId: 13, marketLabel: "Menang — Tuan Rumah (1X2)" },
+  ];
+  /* Sengaja diacak: pencatatan pertama yang dipertahankan walau urutan acak. */
+  const report = buildLiveTicketReport([dupe, other, first], legs, { settled: 0, withClose: 0 });
+  const jackpot = report.variants.find((v) => v.variant === "Jackpot")!;
+  assert.equal(report.generatedFrom.duplicateTickets, 1);
+  assert.equal(jackpot.recorded, 2);
+  assert.equal(jackpot.settled, 2);
+  assert.equal(jackpot.lost, 1);
+  assert.equal(jackpot.won, 1);
+});
