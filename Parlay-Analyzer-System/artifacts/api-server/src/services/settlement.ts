@@ -581,6 +581,21 @@ export async function runSettlement(options: {
   if (predErr || !pendingPredictions?.length) {
     if (predErr) logger.error({ error: predErr }, "[SETTLEMENT] Gagal memuat seluruh prediksi pending");
     else logger.info("[SETTLEMENT] Tidak ada prediksi aktif untuk di-settle");
+    /*
+     * Leg manual (tiket tercatat, prediction_id null) TIDAK boleh ikut
+     * ter-skip hanya karena tidak ada prediksi aktif: begitu prediksi
+     * pada fixture yang sama selesai di-settle, putaran berikutnya
+     * selalu keluar lewat sini dan leg tiket menggantung selamanya
+     * (temuan live 29 Nov 2026: 117 leg pada fixture yang sudah settled
+     * dan berskor tidak pernah dinilai). Selesaikan leg manual lebih
+     * dulu, lalu turunkan status tiketnya.
+     */
+    if (!predErr) {
+      const manualOnly = await settleManualParlayLegs([], options.fixtureIds);
+      if (manualOnly.fixtureIds.length > 0) {
+        await settleParlaysForFixtures(manualOnly.fixtureIds);
+      }
+    }
     await rebuildPerformanceLog();
     return { settled: 0, lessons: 0, skipped: 0 };
   }
