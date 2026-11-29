@@ -60269,6 +60269,12 @@ async function runSettlement(options = {}) {
   if (predErr || !pendingPredictions?.length) {
     if (predErr) logger.error({ error: predErr }, "[SETTLEMENT] Gagal memuat seluruh prediksi pending");
     else logger.info("[SETTLEMENT] Tidak ada prediksi aktif untuk di-settle");
+    if (!predErr) {
+      const manualOnly = await settleManualParlayLegs([], options.fixtureIds);
+      if (manualOnly.fixtureIds.length > 0) {
+        await settleParlaysForFixtures(manualOnly.fixtureIds);
+      }
+    }
     await rebuildPerformanceLog();
     return { settled: 0, lessons: 0, skipped: 0 };
   }
