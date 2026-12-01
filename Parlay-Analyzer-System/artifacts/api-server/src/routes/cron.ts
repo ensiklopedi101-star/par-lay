@@ -477,6 +477,15 @@ async function handleCron(req: any, res: any) {
        * "Berjalan" untuk proses yang sudah mati. */
       steps.push(await step("reap", () => closeStaleSyncRuns()));
 
+      /* 0b. Snapshot statistik tim mingguan — SENGAJA di depan. Ia murah
+       * (idempoten per pekan: di luar penangkapan pertama hanya satu
+       * query hitung), tetapi saat ditaruh paling akhir (29 Nov 2026)
+       * tabelnya tetap kosong: fungsi 60 detik habis di langkah berat
+       * sebelum mencapainya. Di sini ia selalu sempat, dan inilah yang
+       * memberi sistem ingatan point-in-time untuk kalibrasi Fase C. */
+      const { captureWeeklyTeamStatsSnapshots } = await import("../services/team-stats-snapshots");
+      steps.push(await step("stats-snapshot", () => captureWeeklyTeamStatsSnapshots()));
+
       /* 1. Sync satu liga, bergiliran tiap hari, dibatasi ketat.
        *
        * Sync penuh tujuh liga TIDAK muat dalam 60 detik. Versi lama menaruhnya
@@ -549,13 +558,6 @@ async function handleCron(req: any, res: any) {
       /* 4. Odds penutup & outcome ledger: hanya baca/tulis DB, murah. */
       steps.push(await step("closing", () => runClosingOddsCapture()));
       steps.push(await step("outcomes", () => runOutcomeSettlement()));
-
-      /* 5. Snapshot statistik tim mingguan: murah (idempoten per pekan —
-       * di hari selain penangkapan pertama ia hanya memeriksa kunci
-       * pekan lalu melewati dirinya sendiri), dan inilah yang memberi
-       * sistem ingatan point-in-time untuk backtest/kalibrasi Fase C. */
-      const { captureWeeklyTeamStatsSnapshots } = await import("../services/team-stats-snapshots");
-      steps.push(await step("stats-snapshot", () => captureWeeklyTeamStatsSnapshots()));
 
       return {
         message: "Rangkaian tugas harian selesai",
