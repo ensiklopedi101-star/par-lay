@@ -3,6 +3,7 @@ import { logger } from "../lib/logger";
 import { getLearningSummary } from "../services/learning-summary";
 import { getLedgerReport } from "../services/ledger-report";
 import { getModelBacktest } from "../services/model-backtest";
+import { getTicketCounterfactual } from "../services/ticket-counterfactual";
 import { getWarehouseBacktest } from "../services/warehouse-backtest";
 import { requireAdmin } from "../middlewares/admin";
 import {
@@ -58,6 +59,21 @@ router.get("/learning/model-backtest", async (_req, res) => {
   } catch (error) {
     logger.error({ error }, "[MODEL-BACKTEST] Failed to build report");
     res.status(500).json({ error: "Failed to load model backtest" });
+  }
+});
+
+/**
+ * Backtest kontrafaktual: tiket lama yang settled dinilai ulang
+ * dengan probabilitas sistem baru (fair pasar murni per leg dari
+ * ledger) — siapa yang lebih jujur, janji lama atau pasar murni?
+ * Read-only, cache 10 menit.
+ */
+router.get("/learning/ticket-counterfactual", async (_req, res) => {
+  try {
+    res.json(await getTicketCounterfactual());
+  } catch (error) {
+    logger.error({ error }, "[TICKET-COUNTERFACTUAL] Failed to build report");
+    res.status(500).json({ error: "Failed to load ticket counterfactual report" });
   }
 });
 
