@@ -372,6 +372,17 @@ diubah**; model Poisson belum terbukti menambah informasi di atas
 pasar. Tuas berikutnya — ambang gerbang varian — menunggu bukti
 tiket (leg settled perdana: 38 W / 24 L / 8 Push per 27 Nov).
 
+Kemajuan 29 Nov 2026 (struktur tiket 4 leg, keputusan pemilik):
+backtest kontrafaktual atas tiket lama menunjukkan mode kematian
+terbesar adalah "kurang satu leg" (22 dari 45 tiket kalah oleh
+tepat satu leg) dan perkalian 5 leg pada gerbang 0,55 hanya memberi
+peluang ±5,0%. Pemilik memutuskan semua varian (Utama/Booster/
+Jackpot) menjadi minimum **4 leg** (±9,2% pada gerbang yang sama,
+×1,8; odds gabungan ±5×; margin bandar menumpuk lebih sedikit).
+`MIN_LEGS`/`MIN_LEGS_DEFAULT` diturunkan 5 → 4 dengan keputusan ini
+tertulis di kode; mengubahnya lagi adalah keputusan pemilik.
+Peluang per leg tidak berubah: gerbang pasar ≥0,55 tetap.
+
 Kemajuan 29 Nov 2026 (probabilitas produksi = pasar murni): dua
 pengukuran independen memilih bobot model optimal 0 — evaluator
 holdout Fase C (521 sampel decisive v2, w* = 0,00) dan backtest

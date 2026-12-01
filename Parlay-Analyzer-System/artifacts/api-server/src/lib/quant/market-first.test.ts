@@ -52,7 +52,7 @@ describe("market-first", () => {
       candidate(i + 1, { odds: 1.45, pMarket: 0.65, pModelOnly: 0.65, pFinal: 0.6 }));
     const ticket = buildMarketFirstTicket(candidates, { targetOdds: 2 });
     assert.ok(ticket);
-    assert.ok(ticket!.legs.length >= 5 && ticket!.legs.length <= 8);
+    assert.ok(ticket!.legs.length >= 4 && ticket!.legs.length <= 8);
     assert.ok(ticket!.pCombined > 0 && ticket!.pCombined < 1);
     // EV jujur boleh negatif — dan tiket tetap dikembalikan.
     assert.ok(ticket!.targetReached);
@@ -100,7 +100,7 @@ describe("parlay variants", () => {
   it("utama, booster, dan jackpot terbentuk dengan karakternya masing-masing", async () => {
     const { buildParlayVariants } = await import("./market-first");
     const v = buildParlayVariants([...stable, boosterCand, ...jackpotCands]);
-    assert.ok(v.utama && v.utama.legs.length >= 5);
+    assert.ok(v.utama && v.utama.legs.length >= 4);
     assert.ok(v.booster, "booster harus terbentuk dari leg penguat yang didukung statistik");
     assert.equal(v.booster!.legs.filter((l) => l.fixtureId === 7).length, 1);
     assert.ok(v.jackpot, "jackpot harus terbentuk bila syarat nilai dan lantai peluang terpenuhi");
@@ -110,13 +110,13 @@ describe("parlay variants", () => {
 
   it("diagnostik kolam dilaporkan dan catatan utama menyebut angka saat kolam kurang", async () => {
     const { buildParlayVariants } = await import("./market-first");
-    /* Hanya 3 laga dengan leg stabil — di bawah minimum 5 leg. */
+    /* Hanya 3 laga dengan leg stabil — di bawah minimum 4 leg. */
     const few = [1, 2, 3].map((i) =>
       candidate(i, { odds: 1.5, pMarket: 0.64, pModelOnly: 0.64, pFinal: 0.62 }));
     const v = buildParlayVariants(few);
     assert.equal(v.utama, null);
     assert.equal(v.diagnostics.stablePoolSize, 3);
-    assert.equal(v.diagnostics.minLegs, 5);
+    assert.equal(v.diagnostics.minLegs, 4);
     assert.equal(v.diagnostics.candidatesIn, 3);
     assert.match(v.variantNotes.utama ?? "", /hanya 3 leg/);
   });

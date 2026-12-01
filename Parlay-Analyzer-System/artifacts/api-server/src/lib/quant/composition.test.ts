@@ -251,15 +251,25 @@ test("baris parlay_legs diberi urutan dan mengikuti bentuk kolom tabel", () => {
   });
 });
 
-test("aturan tiket 5–8: empat leg layak tidak cukup — tidak ada parlay", () => {
+test("aturan tiket 4–8: tiga leg layak tidak cukup — tidak ada parlay", () => {
+  const result = buildParlayComposition([
+    cand(1, { selection: { evConservative: 0.05 } }),
+    cand(2, { selection: { evConservative: 0.04 } }),
+    cand(3, { selection: { evConservative: 0.03 } }),
+  ]);
+  assert.equal(result.best, null);
+  assert.equal(result.minLegs, 4);
+  assert.equal(result.maxLegs, 8);
+  assert.ok(result.notes.some((n) => n.includes("minimal 4")));
+});
+
+test("aturan tiket 4–8: empat leg layak membentuk parlay (keputusan pemilik 29 Nov 2026)", () => {
   const result = buildParlayComposition([
     cand(1, { selection: { evConservative: 0.05 } }),
     cand(2, { selection: { evConservative: 0.04 } }),
     cand(3, { selection: { evConservative: 0.03 } }),
     cand(4, { selection: { evConservative: 0.02 } }),
   ]);
-  assert.equal(result.best, null);
-  assert.equal(result.minLegs, 5);
-  assert.equal(result.maxLegs, 8);
-  assert.ok(result.notes.some((n) => n.includes("minimal 5")));
+  assert.ok(result.best);
+  assert.equal(result.best!.legs.length, 4);
 });
