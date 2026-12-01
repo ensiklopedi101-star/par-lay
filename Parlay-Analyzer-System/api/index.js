@@ -78632,6 +78632,138 @@ var init_telegram_notify = __esm({
   }
 });
 
+// src/lib/team-stats-snapshot.ts
+function isoWeekKey(date) {
+  const d = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
+  const day = d.getUTCDay() || 7;
+  d.setUTCDate(d.getUTCDate() + 4 - day);
+  const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
+  const week = Math.ceil(((d.getTime() - yearStart.getTime()) / 864e5 + 1) / 7);
+  return `${d.getUTCFullYear()}-W${String(week).padStart(2, "0")}`;
+}
+function teamKeyOf(row) {
+  const key = typeof row.team_key === "string" ? row.team_key.trim().toLowerCase() : "";
+  return key || row.team_name.trim().toLowerCase();
+}
+function buildSnapshotRows(rows, now, source) {
+  const weekKey2 = isoWeekKey(now);
+  const snapshotAt = now.toISOString();
+  return rows.map((row) => {
+    const snapshot = {
+      league_slug: row.league_slug,
+      season: row.season,
+      team_name: row.team_name,
+      team_key: teamKeyOf(row),
+      week_key: weekKey2,
+      snapshot_at: snapshotAt,
+      source
+    };
+    for (const column of STATS_BLOCK_COLUMNS) {
+      snapshot[column] = row[column] ?? null;
+    }
+    return snapshot;
+  });
+}
+function pickLatestSnapshotsPerTeam(rows, asOf) {
+  const asOfMs = asOf.getTime();
+  const latest = /* @__PURE__ */ new Map();
+  for (const row of rows) {
+    const at = new Date(row.snapshot_at).getTime();
+    if (!Number.isFinite(at) || at > asOfMs) continue;
+    const key = `${row.league_slug}|${row.season}|${teamKeyOf(row)}`;
+    const current = latest.get(key);
+    if (!current || new Date(current.snapshot_at).getTime() < at) latest.set(key, row);
+  }
+  return latest;
+}
+var STATS_BLOCK_COLUMNS;
+var init_team_stats_snapshot = __esm({
+  "src/lib/team-stats-snapshot.ts"() {
+    "use strict";
+    STATS_BLOCK_COLUMNS = [
+      "stats_xg",
+      "stats_fts",
+      "stats_btts",
+      "stats_goals_conceded",
+      "stats_goals_scored",
+      "stats_shots",
+      "stats_over_25",
+      "stats_over_35",
+      "stats_under",
+      "stats_team_form",
+      "stats_ht"
+    ];
+  }
+});
+
+// src/services/team-stats-snapshots.ts
+var team_stats_snapshots_exports = {};
+__export(team_stats_snapshots_exports, {
+  captureWeeklyTeamStatsSnapshots: () => captureWeeklyTeamStatsSnapshots,
+  loadTeamStatsAsOf: () => loadTeamStatsAsOf
+});
+async function readAllCurrentStats(supabase2) {
+  const rows = [];
+  const columns = `league_slug, season, team_name, team_key, ${STATS_BLOCK_COLUMNS.join(", ")}`;
+  for (let from = 0; ; from += PAGE) {
+    const { data, error } = await supabase2.from("team_season_stats").select(columns).order("league_slug", { ascending: true }).range(from, from + PAGE - 1);
+    if (error) throw new Error(`Gagal membaca team_season_stats: ${error.message}`);
+    const page = data ?? [];
+    rows.push(...page);
+    if (page.length < PAGE) break;
+  }
+  return rows;
+}
+async function captureWeeklyTeamStatsSnapshots(options = {}) {
+  const supabase2 = options.supabase ?? supabase;
+  const now = options.now ?? /* @__PURE__ */ new Date();
+  const weekKey2 = isoWeekKey(now);
+  if (!supabase2) return { weekKey: weekKey2, captured: 0, skipped: true, reason: "Supabase tidak terkonfigurasi" };
+  if (!options.force) {
+    const { count, error } = await supabase2.from("team_stats_snapshots").select("id", { count: "exact", head: true }).eq("week_key", weekKey2);
+    if (error) throw new Error(`Gagal memeriksa snapshot pekan ini: ${error.message}`);
+    if ((count ?? 0) > 0) {
+      return { weekKey: weekKey2, captured: 0, skipped: true, reason: `Snapshot ${weekKey2} sudah ada (${count} baris)` };
+    }
+  }
+  const current = await readAllCurrentStats(supabase2);
+  const snapshots = buildSnapshotRows(current, now, "weekly_capture");
+  for (let i = 0; i < snapshots.length; i += PAGE) {
+    const chunk = snapshots.slice(i, i + PAGE);
+    const { error } = await supabase2.from("team_stats_snapshots").upsert(chunk, { onConflict: "league_slug,season,team_key,week_key" });
+    if (error) throw new Error(`Gagal menulis snapshot statistik: ${error.message}`);
+  }
+  logger.info({ weekKey: weekKey2, captured: snapshots.length }, "[STATS-SNAPSHOT] Snapshot mingguan tersimpan");
+  return { weekKey: weekKey2, captured: snapshots.length, skipped: false };
+}
+async function loadTeamStatsAsOf(options) {
+  const supabase2 = options.supabase ?? supabase;
+  if (!supabase2) return /* @__PURE__ */ new Map();
+  const columns = `league_slug, season, team_name, team_key, week_key, snapshot_at, source, ${STATS_BLOCK_COLUMNS.join(", ")}`;
+  const rows = [];
+  for (let from = 0; ; from += PAGE) {
+    let query = supabase2.from("team_stats_snapshots").select(columns).lte("snapshot_at", options.asOf.toISOString()).order("snapshot_at", { ascending: false }).range(from, from + PAGE - 1);
+    if (options.leagueSlug) query = query.eq("league_slug", options.leagueSlug);
+    if (options.season) query = query.eq("season", options.season);
+    const { data, error } = await query;
+    if (error) throw new Error(`Gagal membaca snapshot statistik: ${error.message}`);
+    const page = data ?? [];
+    rows.push(...page);
+    if (page.length < PAGE) break;
+  }
+  return pickLatestSnapshotsPerTeam(rows, options.asOf);
+}
+var PAGE;
+var init_team_stats_snapshots = __esm({
+  "src/services/team-stats-snapshots.ts"() {
+    "use strict";
+    init_supabase_client();
+    init_logger();
+    init_team_stats_snapshot();
+    PAGE = 500;
+  }
+});
+
 // src/lib/quant/composition.ts
 var composition_exports = {};
 __export(composition_exports, {
@@ -89012,6 +89144,16 @@ async function handleCron(req, res) {
     });
     return;
   }
+  if (action === "team-stats-snapshot") {
+    const { captureWeeklyTeamStatsSnapshots: captureWeeklyTeamStatsSnapshots2 } = await Promise.resolve().then(() => (init_team_stats_snapshots(), team_stats_snapshots_exports));
+    captureWeeklyTeamStatsSnapshots2({ force: req.query["force"] === "1" }).then((summary) => {
+      res.json({ message: "Snapshot statistik tim selesai", ...summary, timestamp: (/* @__PURE__ */ new Date()).toISOString() });
+    }).catch((err) => {
+      logger.error({ err }, "Cron-triggered team stats snapshot gagal");
+      res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+    });
+    return;
+  }
   if (action === "results") {
     const limit = Number(req.query["limit"]) || void 0;
     refreshElapsedFixtureResults({ limit }).then((summary) => {
@@ -89104,6 +89246,8 @@ async function handleCron(req, res) {
       }
       steps.push(await step("closing", () => runClosingOddsCapture()));
       steps.push(await step("outcomes", () => runOutcomeSettlement()));
+      const { captureWeeklyTeamStatsSnapshots: captureWeeklyTeamStatsSnapshots2 } = await Promise.resolve().then(() => (init_team_stats_snapshots(), team_stats_snapshots_exports));
+      steps.push(await step("stats-snapshot", () => captureWeeklyTeamStatsSnapshots2()));
       return {
         message: "Rangkaian tugas harian selesai",
         totalMs: Date.now() - startedAt,
@@ -90724,18 +90868,18 @@ function buildLedgerReport(rows) {
 }
 
 // src/services/ledger-report.ts
-var PAGE = 1e3;
+var PAGE2 = 1e3;
 var MAX_ROWS = 5e4;
 async function loadLedgerRows() {
   const rows = [];
-  for (let from = 0; from < MAX_ROWS; from += PAGE) {
+  for (let from = 0; from < MAX_ROWS; from += PAGE2) {
     const { data, error } = await supabase.from("prediction_selections").select(
       "fixture_id, analysed_at, model_version, market_key, family, line, odds, p_final, p_market_fair, p_model_only, ev, odds_close, close_fair_prob, outcome, was_bet, bookmaker"
-    ).order("analysed_at", { ascending: true }).range(from, from + PAGE - 1);
+    ).order("analysed_at", { ascending: true }).range(from, from + PAGE2 - 1);
     if (error) throw new Error(`Gagal membaca prediction_selections: ${error.message}`);
     const page = data ?? [];
     rows.push(...page);
-    if (page.length < PAGE) break;
+    if (page.length < PAGE2) break;
   }
   return rows;
 }
