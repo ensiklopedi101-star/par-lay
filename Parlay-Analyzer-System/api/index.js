@@ -89201,6 +89201,8 @@ async function handleCron(req, res) {
       });
       const steps = [];
       steps.push(await step("reap", () => closeStaleSyncRuns()));
+      const { captureWeeklyTeamStatsSnapshots: captureWeeklyTeamStatsSnapshots2 } = await Promise.resolve().then(() => (init_team_stats_snapshots(), team_stats_snapshots_exports));
+      steps.push(await step("stats-snapshot", () => captureWeeklyTeamStatsSnapshots2()));
       const syncLeague = leaguesForDailySync(DEFAULT_LEAGUES, /* @__PURE__ */ new Date(), 1)[0];
       const syncDeadline = Math.min(
         startedAt + DAILY_SYNC_MAX_MS,
@@ -89255,8 +89257,6 @@ async function handleCron(req, res) {
       }
       steps.push(await step("closing", () => runClosingOddsCapture()));
       steps.push(await step("outcomes", () => runOutcomeSettlement()));
-      const { captureWeeklyTeamStatsSnapshots: captureWeeklyTeamStatsSnapshots2 } = await Promise.resolve().then(() => (init_team_stats_snapshots(), team_stats_snapshots_exports));
-      steps.push(await step("stats-snapshot", () => captureWeeklyTeamStatsSnapshots2()));
       return {
         message: "Rangkaian tugas harian selesai",
         totalMs: Date.now() - startedAt,
