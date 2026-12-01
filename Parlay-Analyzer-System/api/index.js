@@ -78027,7 +78027,7 @@ var init_market_first = __esm({
     init_market_label();
     AGREE_TOLERANCE = 0.05;
     CONTRADICT_TOLERANCE = 0.12;
-    MIN_LEGS_DEFAULT = 5;
+    MIN_LEGS_DEFAULT = 4;
     MAX_LEGS_DEFAULT = 8;
     EXECUTION_BOOKMAKER = "M88";
   }
@@ -78974,7 +78974,7 @@ var init_composition = __esm({
   "src/lib/quant/composition.ts"() {
     "use strict";
     init_parlay();
-    MIN_LEGS = 5;
+    MIN_LEGS = 4;
     MAX_LEGS = 8;
     DEFAULT_MAX_CANDIDATES = 30;
     ALLOW_TWO_LEG_PARLAY = false;
@@ -89883,7 +89883,7 @@ router12.get("/parlays/compose-preview", async (req, res) => {
         gateLabel = "Kandidat Booster \u2014 menunggu inti Utama & giliran leg penguat";
       } else if (sel.odds >= 1.8 && sel.odds <= 3 && (sel.pModelOnly - pMarket >= 0.05 || sel.evConservative > 0)) {
         gate = "jackpot_eligible";
-        gateLabel = "Lolos gerbang nilai Jackpot \u2014 butuh 5 leg sekelas untuk membentuk tiket";
+        gateLabel = `Lolos gerbang nilai Jackpot \u2014 butuh ${MIN_LEGS} leg sekelas untuk membentuk tiket`;
       } else {
         gate = "below_gate";
         gateLabel = pMarket < 0.48 ? `Di luar gerbang \u2014 probabilitas pasar ${(pMarket * 100).toFixed(0)}% (Utama \u226555%, Booster \u226548%)` : `Di luar gerbang \u2014 probabilitas pasar ${(pMarket * 100).toFixed(0)}% (Utama \u226555%) atau statistik tidak mendukung`;

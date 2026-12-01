@@ -48,8 +48,10 @@
 import type { SelectionEval } from "./pipeline";
 import { analyzeParlay, type ParlayLeg } from "./parlay";
 
-/** Batas leg tiket: minimal 5, maksimal 8 — dengan pagar EV per leg utuh. */
-export const MIN_LEGS = 5;
+/** Batas leg tiket: minimal 4, maksimal 8 — dengan pagar EV per leg utuh.
+ *  Minimum 4 adalah keputusan pemilik 29 Nov 2026 (semua varian;
+ *  lihat MIN_LEGS_DEFAULT di market-first.ts untuk buktinya). */
+export const MIN_LEGS = 4;
 export const MAX_LEGS = 8;
 
 /** Batas bawaan jumlah kandidat yang dievaluasi — menjaga waktu tetap wajar. */
@@ -57,7 +59,7 @@ export const DEFAULT_MAX_CANDIDATES = 30;
 
 /**
  * Saklar darurat untuk menurunkan `MIN_LEGS` ke 2 bila suatu hari
- * kelayakan data menuntutnya. Saat ini MATI: tiket di bawah 5 leg bukan
+ * kelayakan data menuntutnya. Saat ini MATI: tiket di bawah 4 leg bukan
  * produk yang diminta, dan menurunkannya diam-diam akan mengkhianati
  * aturan yang ditampilkan panel.
  */

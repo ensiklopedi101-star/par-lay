@@ -458,7 +458,7 @@ router.get("/parlays/compose-preview", async (req, res) => {
         gateLabel = "Kandidat Booster — menunggu inti Utama & giliran leg penguat";
       } else if (sel.odds >= 1.8 && sel.odds <= 3 && ((sel.pModelOnly - pMarket) >= 0.05 || sel.evConservative > 0)) {
         gate = "jackpot_eligible";
-        gateLabel = "Lolos gerbang nilai Jackpot — butuh 5 leg sekelas untuk membentuk tiket";
+        gateLabel = `Lolos gerbang nilai Jackpot — butuh ${MIN_LEGS} leg sekelas untuk membentuk tiket`;
       } else {
         gate = "below_gate";
         gateLabel = pMarket < 0.48

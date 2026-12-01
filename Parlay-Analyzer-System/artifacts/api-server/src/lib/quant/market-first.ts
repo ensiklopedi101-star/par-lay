@@ -155,7 +155,17 @@ export interface MarketFirstOptions {
   contextByCandidate?: Map<string, ContextRisk>;
 }
 
-const MIN_LEGS_DEFAULT = 5;
+/**
+ * Minimum leg per tiket = 4 sejak 29 Nov 2026 — KEPUTUSAN PEMILIK
+ * setelah melihat backtest kontrafaktual tiketnya sendiri: dari 45
+ * tiket settled yang kalah, 22 mati oleh tepat satu leg; pada gerbang
+ * pasar ≥0,55, struktur 4 leg menaikkan peluang menang jujur dari
+ * ±5,0% ke ±9,2% (×1,8) dengan odds gabungan lebih kecil (±5×) dan
+ * margin bandar yang menumpuk lebih sedikit. Berlaku untuk semua
+ * varian (Utama/Booster/Jackpot). Mengubah angka ini lagi adalah
+ * keputusan pemilik, bukan penyesuaian diam-diam.
+ */
+const MIN_LEGS_DEFAULT = 4;
 const MAX_LEGS_DEFAULT = 8;
 
 interface PoolBounds {
