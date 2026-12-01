@@ -12,7 +12,24 @@
  * pasar, bobot dibatasi rendah.
  */
 
-export const DEFAULT_MAX_MODEL_WEIGHT = 0.3;
+/**
+ * Bobot model produksi = 0 (pasar murni) sejak 29 Nov 2026.
+ *
+ * Bukti yang memutuskannya, dua pengukuran independen yang sepakat:
+ * - Evaluator holdout Fase C pada 521 sampel decisive ledger v2:
+ *   fit latih memilih w* = 0,00 (pasar murni).
+ * - Backtest model (prior musim lalu → musim berjalan, 240 sampel,
+ *   217 berpasar): bobot optimal 0; skill 1X2 model −9,1% (t=−3,91),
+ *   AH −6,0%. Bobot 0,30 × reliability yang lama terbukti menggeser
+ *   probabilitas MENJAUHI kebenaran.
+ *
+ * Model tetap dihitung penuh (p_model_only) untuk karakter leg,
+ * mode bayangan, dan evaluator holdout di bawah — bila suatu hari
+ * evaluator itu mengadopsi kandidat (≥100 latih + ≥100 holdout,
+ * menang ≥0,002 log-loss dari incumbent dan tidak kalah dari pasar),
+ * menaikkan angka ini kembali adalah PR tersendiri dengan bukti itu.
+ */
+export const DEFAULT_MAX_MODEL_WEIGHT = 0;
 
 /** Pooling geometrik di ruang log-λ. w=0 → murni pasar, w=1 → murni model. */
 export function blendLambdas(
@@ -44,7 +61,8 @@ export function defaultModelWeight(reliability: number, cap = DEFAULT_MAX_MODEL_
  * Kandidat yang dinilai adalah blend logit pada w* hasil fitting latih.
  * Pembandingnya jujur: pasar murni (w=0) dan `p_final` incumbent — yaitu
  * probabilitas yang benar-benar ditulis sistem produksi saat itu (bobot
- * heuristik 0,30 × reliability). Kandidat hanya boleh diadopsi bila di
+ * heuristik 0,30 × reliability sampai 29 Nov 2026; pasar murni sesudahnya —
+ * lihat DEFAULT_MAX_MODEL_WEIGHT). Kandidat hanya boleh diadopsi bila di
  * holdout ia mengalahkan incumbent dengan margin yang berarti DAN tidak
  * kalah dari pasar murni; selisih di bawah margin dianggap noise, bukan
  * bukti — persis kegagalan "sampel kecil menulis ulang sistem" yang

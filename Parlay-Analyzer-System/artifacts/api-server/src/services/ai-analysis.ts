@@ -28,6 +28,7 @@ import {
   conservativeEv,
   expectedValue,
   consensusFairProbability,
+  PRODUCTION_MODEL_WEIGHT,
 } from "../lib/betting-math";
 import type { LeagueAverages } from "../lib/quant/strength";
 import { getGeminiModel } from "./model-discovery";
@@ -1172,7 +1173,7 @@ export interface AnalysisResult {
   probability?: number | null;
   ev_percent?: number;
   ev_at_analysis?: number;
-  /** Probabilitas akhir hasil hitung kode (0.35·model + 0.65·pasar). */
+  /** Probabilitas akhir hasil hitung kode (= fair pasar; bobot model 0 sejak 29 Nov 2026). */
   model_p_final?: number | null;
   /** EV dan EV konservatif hasil hitung kode, dalam pecahan (0.03 = 3%). */
   model_ev?: number | null;
@@ -1835,7 +1836,9 @@ export async function analyzeFixture(fixtureId: string, context?: BatchAnalysisC
      *
      * p_model  = probabilitas dari matriks skor (satu model untuk semua market)
      * p_market = de-vig kasus terburuk dari pasar pembanding
-     * p_final  = 0.35 × model + 0.65 × pasar, karena model belum terkalibrasi
+     * p_final  = probabilitas fair pasar (bobot model produksi 0 sejak
+     *            29 Nov 2026 — dua backtest memilih bobot optimal 0;
+     *            lihat PRODUCTION_MODEL_WEIGHT di betting-math.ts)
      * EV       = p_final × odds − 1; EV konservatif memotong 5 poin persen
      *
      * Saat ini nilainya DISIMPAN sebagai bukti (mode bayangan) dan belum
@@ -1860,7 +1863,7 @@ export async function analyzeFixture(fixtureId: string, context?: BatchAnalysisC
     );
     const pModelOnly = modelSelection.probability;
     const pFinal = pModelOnly != null && marketFairProbability != null
-      ? blendProbability(pModelOnly, marketFairProbability, 0.35)
+      ? blendProbability(pModelOnly, marketFairProbability, PRODUCTION_MODEL_WEIGHT)
       : pModelOnly ?? marketFairProbability ?? null;
     const verifiedSelectionOdds = verifiedOdds != null && verifiedOdds > 1
       ? verifiedOdds
@@ -2002,7 +2005,7 @@ export async function analyzeFixture(fixtureId: string, context?: BatchAnalysisC
      prob_btts_yes: Number(matchContext.markets.bttsYes.toFixed(4)),
      prob_btts_no: Number(matchContext.markets.bttsNo.toFixed(4)),
      /* Probabilitas & EV hasil hitung kode untuk seleksi yang dipilih.
-        p_market_fair = de-vig kasus terburuk; p_final = 0.35·model + 0.65·pasar. */
+        p_market_fair = de-vig kasus terburuk; p_final = p_market_fair (bobot model 0). */
      p_model_only: pModelOnly == null ? null : Number(pModelOnly.toFixed(4)),
      p_market_fair: marketFairProbability == null ? null : Number(marketFairProbability.toFixed(4)),
      p_final: pFinal == null ? null : Number(pFinal.toFixed(4)),

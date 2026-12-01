@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   brierScore,
   blendProbability,
+  PRODUCTION_MODEL_WEIGHT,
   booksum,
   calibrationBuckets,
   conservativeEv,
@@ -135,6 +136,10 @@ test("EV menolak odds yang tidak valid", () => {
 /* ── Penggabungan model & pasar ────────────────────────────────────────── */
 
 test("blend memberi bobot kecil pada model", () => {
+  /* Bobot produksi bawaan = 0 (pasar murni) sejak 29 Nov 2026: dua
+     backtest memilih bobot optimal 0. Jangan naikkan tanpa gerbang. */
+  assert.equal(PRODUCTION_MODEL_WEIGHT, 0);
+  close(blendProbability(0.6, 0.5), 0.5);
   close(blendProbability(0.6, 0.5, 0.35), 0.535);
   /* Bobot 0 berarti sepenuhnya percaya pasar. */
   close(blendProbability(0.9, 0.5, 0), 0.5);

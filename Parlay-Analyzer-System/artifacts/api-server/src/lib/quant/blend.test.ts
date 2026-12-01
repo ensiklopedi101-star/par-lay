@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  DEFAULT_MAX_MODEL_WEIGHT,
+  defaultModelWeight,
   evaluateBlendHoldout,
   MIN_BLEND_HOLDOUT_SAMPLES,
   MIN_BLEND_TRAIN_SAMPLES,
@@ -74,4 +76,10 @@ test("chronological split never leaks identical timestamps across the boundary",
   const trainTimes = new Set(samples.slice(0, result.trainN).map((s) => s.analysedAt));
   const holdoutTimes = new Set(samples.slice(result.trainN).map((s) => s.analysedAt));
   for (const t of holdoutTimes) assert.ok(!trainTimes.has(t), `timestamp bocor: ${t}`);
+});
+
+test("bobot model produksi adalah 0 (pasar murni) sampai gerbang holdout mengadopsi kandidat", () => {
+  assert.equal(DEFAULT_MAX_MODEL_WEIGHT, 0);
+  assert.equal(defaultModelWeight(1), 0);
+  assert.equal(defaultModelWeight(0.5), 0);
 });

@@ -55829,17 +55829,18 @@ function conservativeEv(probability, odds, sigma = 0.05) {
   const adjusted = Math.max(0, probability - Math.max(0, sigma));
   return expectedValue(adjusted, odds);
 }
-function blendProbability(modelProbability, marketFairProbability, modelWeight = 0.35) {
+function blendProbability(modelProbability, marketFairProbability, modelWeight = PRODUCTION_MODEL_WEIGHT) {
   if (!Number.isFinite(modelProbability)) return marketFairProbability;
   if (!Number.isFinite(marketFairProbability)) return modelProbability;
   const weight = Math.min(1, Math.max(0, modelWeight));
   return weight * modelProbability + (1 - weight) * marketFairProbability;
 }
-var VALID_ODDS;
+var VALID_ODDS, PRODUCTION_MODEL_WEIGHT;
 var init_betting_math = __esm({
   "src/lib/betting-math.ts"() {
     "use strict";
     VALID_ODDS = (value) => typeof value === "number" && Number.isFinite(value) && value > 1;
+    PRODUCTION_MODEL_WEIGHT = 0;
   }
 });
 
@@ -56228,7 +56229,7 @@ var DEFAULT_MAX_MODEL_WEIGHT, MIN_BLEND_TRAIN_SAMPLES, MIN_BLEND_HOLDOUT_SAMPLES
 var init_blend = __esm({
   "src/lib/quant/blend.ts"() {
     "use strict";
-    DEFAULT_MAX_MODEL_WEIGHT = 0.3;
+    DEFAULT_MAX_MODEL_WEIGHT = 0;
     MIN_BLEND_TRAIN_SAMPLES = 100;
     MIN_BLEND_HOLDOUT_SAMPLES = 100;
     MIN_BLEND_ADOPTION_GAIN = 2e-3;
@@ -56901,7 +56902,7 @@ var init_llm_ledger = __esm({
     init_betting_math();
     init_match_context();
     LLM_MODEL_VERSION = 1;
-    LLM_MODEL_WEIGHT = 0.35;
+    LLM_MODEL_WEIGHT = PRODUCTION_MODEL_WEIGHT;
     LLM_SIGMA = 0.05;
     validOdds2 = (x) => typeof x === "number" && Number.isFinite(x) && x > 1;
     fmtLine = (n) => String(n);
@@ -59157,7 +59158,7 @@ ${repaired.text}`;
     oddsMatch?.matchedLine ?? oddsMatch?.line ?? null
   );
   const pModelOnly = modelSelection.probability;
-  const pFinal = pModelOnly != null && marketFairProbability != null ? blendProbability(pModelOnly, marketFairProbability, 0.35) : pModelOnly ?? marketFairProbability ?? null;
+  const pFinal = pModelOnly != null && marketFairProbability != null ? blendProbability(pModelOnly, marketFairProbability, PRODUCTION_MODEL_WEIGHT) : pModelOnly ?? marketFairProbability ?? null;
   const verifiedSelectionOdds = verifiedOdds != null && verifiedOdds > 1 ? verifiedOdds : recommendation.odds > 1 ? recommendation.odds : null;
   const modelEv = pFinal != null && verifiedSelectionOdds != null ? expectedValue(pFinal, verifiedSelectionOdds) : null;
   const modelEvConservative = pFinal != null && verifiedSelectionOdds != null ? conservativeEv(pFinal, verifiedSelectionOdds, 0.05) : null;
@@ -59285,7 +59286,7 @@ ${repaired.text}`;
       prob_btts_yes: Number(matchContext.markets.bttsYes.toFixed(4)),
       prob_btts_no: Number(matchContext.markets.bttsNo.toFixed(4)),
       /* Probabilitas & EV hasil hitung kode untuk seleksi yang dipilih.
-         p_market_fair = de-vig kasus terburuk; p_final = 0.35·model + 0.65·pasar. */
+         p_market_fair = de-vig kasus terburuk; p_final = p_market_fair (bobot model 0). */
       p_model_only: pModelOnly == null ? null : Number(pModelOnly.toFixed(4)),
       p_market_fair: marketFairProbability == null ? null : Number(marketFairProbability.toFixed(4)),
       p_final: pFinal == null ? null : Number(pFinal.toFixed(4)),

@@ -229,10 +229,22 @@ export function conservativeEv(probability: number, odds: number, sigma = 0.05):
  * makin kecil bobotnya, makin dekat hasilnya ke pasar dan makin kecil peluang
  * menghasilkan edge palsu.
  */
+/**
+ * Bobot model pada probabilitas produksi = 0 (pasar murni) sejak
+ * 29 Nov 2026 — keputusan bukti, bukan selera: evaluator holdout
+ * Fase C (521 sampel ledger v2) dan backtest model (240 sampel)
+ * sama-sama memilih bobot optimal 0, dan model terbukti kalah
+ * signifikan dari pasar pada 1X2/AH. `p_final` produksi karenanya
+ * adalah probabilitas fair pasar; probabilitas model tetap disimpan
+ * sebagai `p_model_only` untuk audit dan karakter leg. Menaikkan
+ * angka ini mensyaratkan adopsi lolos gerbang holdout (PR tersendiri).
+ */
+export const PRODUCTION_MODEL_WEIGHT = 0;
+
 export function blendProbability(
   modelProbability: number,
   marketFairProbability: number,
-  modelWeight = 0.35,
+  modelWeight = PRODUCTION_MODEL_WEIGHT,
 ): number {
   if (!Number.isFinite(modelProbability)) return marketFairProbability;
   if (!Number.isFinite(marketFairProbability)) return modelProbability;
