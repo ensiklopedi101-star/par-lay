@@ -37,6 +37,8 @@ import {
 } from "../lib/model-backtest";
 import { RollingFormTracker } from "../lib/rolling-form";
 import { collectPagedRows } from "./odds-history";
+import { loadTeamStatsAsOf } from "./team-stats-snapshots";
+import { choosePointInTimeStats, type StatsProvenance } from "../lib/team-stats-snapshot";
 import type { LeagueAverages } from "../lib/quant/strength";
 
 /** Liga yang punya statistik 2025-26 untuk dipakai sebagai prior. */
@@ -55,6 +57,12 @@ const FIXTURES_FROM = "2026-08-01";
 
 export interface ModelBacktestResult {
   generatedAt: string;
+  /**
+   * Asal statistik prior: "snapshot" = point-in-time per awal musim
+   * (tidak tercemar perubahan ingest sesudahnya); "current_fallback" =
+   * tabel terkini — jujur dilaporkan karena angkanya belum point-in-time.
+   */
+  statsProvenance: StatsProvenance & { asOf: string };
   /** Total baris odds (ML+Totals+BTTS) yang berhasil dimuat — penunjuk integritas paginasi. */
   oddsRowsLoaded: number;
   fixturesTotal: number;
@@ -191,9 +199,32 @@ export async function getModelBacktest(force = false): Promise<ModelBacktestResu
     .in("league_slug", Object.values(BACKTEST_LEAGUES))
     .limit(500);
   if (statsError) throw new Error(`team_season_stats: ${statsError.message}`);
+  const currentStats = (stats ?? []) as StatsRow[];
+
+  /*
+   * Prior dibaca POINT-IN-TIME bila snapshotnya ada: statistik musim
+   * lalu sebagaimana diketahui pada awal musim berjalan (FIXTURES_FROM),
+   * bukan baris terkini yang bisa sudah berubah oleh perbaikan ingest
+   * sesudahnya. Snapshot tidak cukup → fallback jujur ke tabel terkini
+   * dan provenance-nya dilaporkan di hasil (tidak mengaku point-in-time).
+   */
+  const statsAsOf = new Date(`${FIXTURES_FROM}T00:00:00Z`);
+  let snapshotStats: StatsRow[] = [];
+  try {
+    const leagueSet = new Set(Object.values(BACKTEST_LEAGUES));
+    const byTeam = await loadTeamStatsAsOf({ asOf: statsAsOf, season: PRIOR_SEASON });
+    snapshotStats = [...byTeam.values()].filter((row) => leagueSet.has(row.league_slug)) as unknown as StatsRow[];
+  } catch (err) {
+    logger.warn({ err }, "[MODEL-BACKTEST] snapshot point-in-time tidak terbaca; memakai tabel terkini");
+  }
+  const chosen = choosePointInTimeStats(snapshotStats, currentStats);
+  const statsProvenance: ModelBacktestResult["statsProvenance"] = {
+    ...chosen.provenance,
+    asOf: statsAsOf.toISOString(),
+  };
 
   const statsByLeague = new Map<string, StatsRow[]>();
-  for (const row of (stats ?? []) as StatsRow[]) {
+  for (const row of chosen.rows) {
     const arr = statsByLeague.get(row.league_slug) ?? [];
     arr.push(row);
     statsByLeague.set(row.league_slug, arr);
@@ -502,6 +533,7 @@ export async function getModelBacktest(force = false): Promise<ModelBacktestResu
 
   const value: ModelBacktestResult = {
     generatedAt: new Date().toISOString(),
+    statsProvenance,
     oddsRowsLoaded,
     fixturesTotal: fixtureRows.length,
     skippedNoStats,

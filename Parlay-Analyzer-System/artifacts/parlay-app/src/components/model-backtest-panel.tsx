@@ -51,6 +51,22 @@ export function ModelBacktestPanel({
           pertandingan 2026-27 yang sudah selesai. Pembandingnya adalah probabilitas pasar dari
           snapshot odds terakhir sebelum kick-off. Skill positif berarti model lebih akurat dari pasar.
         </p>
+        {data?.statsProvenance && (
+          data.statsProvenance.source === "snapshot" ? (
+            <p className="text-xs leading-relaxed text-emerald-700">
+              Statistik prior dibaca <strong>point-in-time</strong> dari snapshot per{" "}
+              {new Date(data.statsProvenance.asOf).toLocaleDateString("id-ID")} ({data.statsProvenance.snapshotRows} tim) —
+              tidak tercemar perubahan data sesudahnya.
+            </p>
+          ) : (
+            <p className="text-xs leading-relaxed text-amber-700">
+              Catatan kejujuran: statistik prior masih dibaca dari tabel terkini (
+              {data.statsProvenance.reason ?? "snapshot point-in-time belum tersedia"}), jadi angka ini
+              belum sepenuhnya point-in-time. Snapshot mingguan sedang terkumpul; vonis dibaca ulang
+              begitu cakupannya cukup.
+            </p>
+          )
+        )}
       </CardHeader>
       <CardContent className="space-y-4">
         {isLoading || !report ? (

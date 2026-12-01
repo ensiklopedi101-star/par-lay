@@ -133,3 +133,33 @@ export function isSnapshotFresh(snapshotAt: string, asOf: Date): boolean {
   const age = snapshotAgeDays(snapshotAt, asOf);
   return age != null && age >= 0 && age <= MAX_SNAPSHOT_AGE_DAYS;
 }
+
+export interface StatsProvenance {
+  source: "snapshot" | "current_fallback";
+  snapshotRows: number;
+  currentRows: number;
+  /** Alasan fallback, bila snapshot tidak dipakai. */
+  reason?: string;
+}
+
+/**
+ * Keputusan pembaca backtest/kalibrasi: pakai snapshot point-in-time
+ * hanya bila cakupannya meyakinkan (≥50 tim DAN ≥80% dari baris terkini
+ * pada cakupan yang sama) — snapshot separuh tidak boleh diam-diam
+ * mengganti prior satu liga. Bila tidak, jatuh ke tabel terkini dan
+ * alasannya WAJIB dilaporkan ke pemanggil agar angka yang dihasilkan
+ * tidak mengaku point-in-time padahal bukan.
+ */
+export function choosePointInTimeStats<T>(
+  snapshotRows: T[],
+  currentRows: T[],
+): { rows: T[]; provenance: StatsProvenance } {
+  const base = { snapshotRows: snapshotRows.length, currentRows: currentRows.length };
+  if (snapshotRows.length >= 50 && (currentRows.length === 0 || snapshotRows.length >= Math.ceil(currentRows.length * 0.8))) {
+    return { rows: snapshotRows, provenance: { source: "snapshot", ...base } };
+  }
+  const reason = snapshotRows.length === 0
+    ? "belum ada snapshot point-in-time untuk musim/cakupan ini"
+    : `cakupan snapshot belum cukup (${snapshotRows.length} vs ${currentRows.length} baris terkini)`;
+  return { rows: currentRows, provenance: { source: "current_fallback", ...base, reason } };
+}

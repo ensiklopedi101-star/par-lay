@@ -78676,6 +78676,14 @@ function pickLatestSnapshotsPerTeam(rows, asOf) {
   }
   return latest;
 }
+function choosePointInTimeStats(snapshotRows, currentRows) {
+  const base = { snapshotRows: snapshotRows.length, currentRows: currentRows.length };
+  if (snapshotRows.length >= 50 && (currentRows.length === 0 || snapshotRows.length >= Math.ceil(currentRows.length * 0.8))) {
+    return { rows: snapshotRows, provenance: { source: "snapshot", ...base } };
+  }
+  const reason = snapshotRows.length === 0 ? "belum ada snapshot point-in-time untuk musim/cakupan ini" : `cakupan snapshot belum cukup (${snapshotRows.length} vs ${currentRows.length} baris terkini)`;
+  return { rows: currentRows, provenance: { source: "current_fallback", ...base, reason } };
+}
 var STATS_BLOCK_COLUMNS;
 var init_team_stats_snapshot = __esm({
   "src/lib/team-stats-snapshot.ts"() {
@@ -91295,6 +91303,8 @@ var RollingFormTracker = class {
 
 // src/services/model-backtest.ts
 init_odds_history();
+init_team_stats_snapshots();
+init_team_stats_snapshot();
 var BACKTEST_LEAGUES = {
   "england-premier-league": "england-premier-league",
   "italy-serie-a": "italy-serie-a",
@@ -91362,8 +91372,23 @@ async function getModelBacktest(force = false) {
   if (fixturesError) throw new Error(`fixtures: ${fixturesError.message}`);
   const { data: stats, error: statsError } = await supabase.from("team_season_stats").select("league_slug, team_name, stats_xg, stats_goals_scored, stats_goals_conceded, stats_team_form").eq("season", PRIOR_SEASON).in("league_slug", Object.values(BACKTEST_LEAGUES)).limit(500);
   if (statsError) throw new Error(`team_season_stats: ${statsError.message}`);
+  const currentStats = stats ?? [];
+  const statsAsOf = /* @__PURE__ */ new Date(`${FIXTURES_FROM}T00:00:00Z`);
+  let snapshotStats = [];
+  try {
+    const leagueSet = new Set(Object.values(BACKTEST_LEAGUES));
+    const byTeam = await loadTeamStatsAsOf({ asOf: statsAsOf, season: PRIOR_SEASON });
+    snapshotStats = [...byTeam.values()].filter((row) => leagueSet.has(row.league_slug));
+  } catch (err) {
+    logger.warn({ err }, "[MODEL-BACKTEST] snapshot point-in-time tidak terbaca; memakai tabel terkini");
+  }
+  const chosen = choosePointInTimeStats(snapshotStats, currentStats);
+  const statsProvenance = {
+    ...chosen.provenance,
+    asOf: statsAsOf.toISOString()
+  };
   const statsByLeague = /* @__PURE__ */ new Map();
-  for (const row of stats ?? []) {
+  for (const row of chosen.rows) {
     const arr = statsByLeague.get(row.league_slug) ?? [];
     arr.push(row);
     statsByLeague.set(row.league_slug, arr);
@@ -91593,6 +91618,7 @@ async function getModelBacktest(force = false) {
   ];
   const value = {
     generatedAt: (/* @__PURE__ */ new Date()).toISOString(),
+    statsProvenance,
     oddsRowsLoaded,
     fixturesTotal: fixtureRows.length,
     skippedNoStats,
