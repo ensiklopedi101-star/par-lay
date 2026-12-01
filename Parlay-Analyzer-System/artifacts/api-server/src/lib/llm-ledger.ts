@@ -5,7 +5,7 @@
  * Kenapa ini belum ada sampai sekarang: jalur quant (v2, `quant-shadow.ts`)
  * sudah menulis ledger, tetapi jalur LLM hanya menyimpan SATU seleksi terpilih
  * ke `ai_predictions`. Akibatnya pertanyaan inti Fase 3 — "apakah probabilitas
- * jalur LLM (matriks skor + blend 0.35) lebih baik daripada pasar / daripada
+ * jalur LLM (matriks skor; p_final = fair pasar sejak bobot model 0 per 29 Nov 2026) lebih baik daripada pasar / daripada
  * quant v2?" — tidak bisa dijawab: tidak ada baris v1 yang bisa diberi
  * `outcome` dan `odds_close` oleh job Fase 2 yang sudah ada.
  *
@@ -33,6 +33,7 @@ import {
   conservativeEv,
   expectedValue,
   worstCaseFairProbability,
+  PRODUCTION_MODEL_WEIGHT,
 } from "./betting-math";
 import {
   modelProbabilityForSelection,
@@ -61,8 +62,8 @@ export interface LlmLedgerOdds {
 }
 
 export const LLM_MODEL_VERSION = 1;
-/** Sama dengan blend di `ai-analysis.ts` — jangan diubah di satu tempat saja. */
-export const LLM_MODEL_WEIGHT = 0.35;
+/** Sama dengan blend di `ai-analysis.ts` — satu-satunya sumbernya PRODUCTION_MODEL_WEIGHT. */
+export const LLM_MODEL_WEIGHT = PRODUCTION_MODEL_WEIGHT;
 export const LLM_SIGMA = 0.05;
 
 export interface LlmSelectionRow {

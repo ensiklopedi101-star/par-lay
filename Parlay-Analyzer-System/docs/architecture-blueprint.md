@@ -372,6 +372,24 @@ diubah**; model Poisson belum terbukti menambah informasi di atas
 pasar. Tuas berikutnya — ambang gerbang varian — menunggu bukti
 tiket (leg settled perdana: 38 W / 24 L / 8 Push per 27 Nov).
 
+Kemajuan 29 Nov 2026 (probabilitas produksi = pasar murni): dua
+pengukuran independen memilih bobot model optimal 0 — evaluator
+holdout Fase C (521 sampel decisive v2, w* = 0,00) dan backtest
+model dengan prior yang sudah ditambal dari `research_matches`
+(240 sampel; skill 1X2 −9,1% pada t=−3,91, AH −6,0%, bobot optimal
+0). Bobot produksi karenanya diturunkan dari 0,30 × reliability /
+0,35 (jalur LLM) menjadi **0 di semua jalur**
+(`DEFAULT_MAX_MODEL_WEIGHT`, `PRODUCTION_MODEL_WEIGHT`): `p_final`
+adalah probabilitas fair pasar, dan peluang menang tiket adalah
+fungsi harga pasar + korelasi saja (`pDecision`). Model tetap
+dihitung sebagai `p_model_only` untuk karakter leg dan evaluator;
+menaikkan bobot kembali mensyaratkan adopsi gerbang holdout
+(≥100 + ≥100, menang ≥0,002, tidak kalah dari pasar) lewat PR
+tersendiri. Satu-satunya sinyal model yang konsisten sejauh ini
+adalah pasaran gol (BTTS +2,7%, t=1,14 di dua sampel) — belum
+cukup untuk bobot, dicatat sebagai arah riset fitur form
+point-in-time.
+
 Kemajuan 29 Nov 2026 (ingatan point-in-time): `team_stats_snapshots`
 menyimpan salinan statistik tim per pekan ISO (penangkap mingguan di
 cron + langkah harian yang melewati dirinya sendiri; backfill

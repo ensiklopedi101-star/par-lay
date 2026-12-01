@@ -50,13 +50,14 @@ test("buildLlmSelectionRows menulis semua market dengan kunci yang dikenal selec
   assert.equal(bet[0]!.market_key, "TOT:over:2.5");
 });
 
-test("p_final adalah blend 0.35 model / 0.65 pasar, bukan tebakan LLM", () => {
+test("p_final adalah probabilitas fair pasar (bobot model produksi 0), bukan tebakan LLM", () => {
   const { rows } = buildLlmSelectionRows({
     fixtureId: "7", analysedAt: "2026-11-13T00:00:00.000Z", matrix, markets, odds,
   });
   const home = rows.find((r) => r.market_key === "ML:home")!;
-  const expected = 0.35 * home.p_model_only! + 0.65 * home.p_market_fair!;
-  assert.ok(Math.abs(home.p_final - expected) < 1e-6);
+  /* Sejak 29 Nov 2026 p_final = p_market_fair persis; p_model_only
+     tetap disimpan untuk audit (lihat PRODUCTION_MODEL_WEIGHT). */
+  assert.ok(Math.abs(home.p_final - home.p_market_fair!) < 1e-6);
   assert.ok(Math.abs(home.ev! - (home.p_final * home.odds - 1)) < 1e-6);
 });
 
