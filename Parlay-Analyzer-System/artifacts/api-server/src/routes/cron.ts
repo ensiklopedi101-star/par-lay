@@ -71,6 +71,9 @@ function isAuthorized(req: any): boolean {
  * GET /api/cron?token=<CRON_SECRET>&action=learning   -> siklus pembelajaran
  *   otonom harian (klasifikasi sebab menang/kalah -> proposal kebijakan ->
  *   backtest gerbang statistik -> promosi). Idempoten per hari.
+ * GET /api/cron?token=<CRON_SECRET>&action=team-stats-snapshot -> salin
+ *   team_season_stats ke snapshot mingguan point-in-time (idempoten per
+ *   pekan ISO; juga berjalan sebagai langkah harian di action=daily).
  *
  * Keep-alive is recommended for 30-minute pings to keep a Replit workspace alive
  * without burning the Odds-API free-plan quota.
@@ -375,6 +378,24 @@ async function handleCron(req: any, res: any) {
     return;
   }
 
+  if (action === "team-stats-snapshot") {
+    /* Snapshot mingguan statistik tim: menyalin team_season_stats per
+     * pekan ISO ke team_stats_snapshots agar backtest/kalibrasi bisa
+     * membaca statistik point-in-time, bukan versi hari ini untuk
+     * pertandingan masa lalu (look-ahead). Idempoten per pekan; paksa
+     * dengan &force=1 bila perlu menulis ulang pekan berjalan. */
+    const { captureWeeklyTeamStatsSnapshots } = await import("../services/team-stats-snapshots");
+    captureWeeklyTeamStatsSnapshots({ force: req.query["force"] === "1" })
+      .then((summary) => {
+        res.json({ message: "Snapshot statistik tim selesai", ...summary, timestamp: new Date().toISOString() });
+      })
+      .catch((err) => {
+        logger.error({ err }, "Cron-triggered team stats snapshot gagal");
+        res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+      });
+    return;
+  }
+
   if (action === "results") {
     /* Penarikan skor sengaja TIDAK memakai AI dan tidak mengevaluasi prediksi:
      * hanya mengisi `status_short` + `home_goals` + `away_goals`. Memisahkannya
@@ -528,6 +549,13 @@ async function handleCron(req: any, res: any) {
       /* 4. Odds penutup & outcome ledger: hanya baca/tulis DB, murah. */
       steps.push(await step("closing", () => runClosingOddsCapture()));
       steps.push(await step("outcomes", () => runOutcomeSettlement()));
+
+      /* 5. Snapshot statistik tim mingguan: murah (idempoten per pekan —
+       * di hari selain penangkapan pertama ia hanya memeriksa kunci
+       * pekan lalu melewati dirinya sendiri), dan inilah yang memberi
+       * sistem ingatan point-in-time untuk backtest/kalibrasi Fase C. */
+      const { captureWeeklyTeamStatsSnapshots } = await import("../services/team-stats-snapshots");
+      steps.push(await step("stats-snapshot", () => captureWeeklyTeamStatsSnapshots()));
 
       return {
         message: "Rangkaian tugas harian selesai",
