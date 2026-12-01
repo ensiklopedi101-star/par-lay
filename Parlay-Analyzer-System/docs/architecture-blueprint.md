@@ -372,6 +372,17 @@ diubah**; model Poisson belum terbukti menambah informasi di atas
 pasar. Tuas berikutnya — ambang gerbang varian — menunggu bukti
 tiket (leg settled perdana: 38 W / 24 L / 8 Push per 27 Nov).
 
+Kemajuan 29 Nov 2026 (ingatan point-in-time): `team_stats_snapshots`
+menyimpan salinan statistik tim per pekan ISO (penangkap mingguan di
+cron + langkah harian yang melewati dirinya sendiri; backfill
+deterministik dari skor fixtures untuk masa lalu), dan backtest model
+kini memilih snapshot point-in-time per awal musim bila cakupannya
+meyakinkan (≥50 tim & ≥80% baris terkini), selain itu jatuh ke tabel
+terkini dengan provenance yang dilaporkan apa adanya
+(`statsProvenance` di `GET /learning/model-backtest`, ditampilkan di
+panel). Tujuannya satu: angka kalibrasi tidak lagi diam-diam membaca
+statistik versi hari ini untuk pertandingan masa lalu.
+
 Setiap fase tidak mengubah prinsip P1–P8. Bila suatu kebutuhan baru
 bertabrakan dengan prinsip, prinsipnya yang didiskusikan ulang secara
 eksplisit di dokumen ini — bukan dilanggar diam-diam di kode.

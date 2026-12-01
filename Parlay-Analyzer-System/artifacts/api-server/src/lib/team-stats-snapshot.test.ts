@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   buildSnapshotRows,
+  choosePointInTimeStats,
   isoWeekKey,
   isoWeekStart,
   isSnapshotFresh,
@@ -60,6 +61,21 @@ test("pickLatestSnapshotsPerTeam tidak pernah membocorkan masa depan", () => {
   assert.equal(picked.size, 2);
   assert.equal(picked.get("england-premier-league|2026-27|arsenal")!.source, "tepat");
   assert.equal(picked.get("england-premier-league|2026-27|chelsea")!.source, "tepat");
+});
+
+test("choosePointInTimeStats: snapshot hanya menang bila cakupannya meyakinkan", () => {
+  const many = (n: number) => Array.from({ length: n }, (_, i) => i);
+  const full = choosePointInTimeStats(many(140), many(142));
+  assert.equal(full.provenance.source, "snapshot");
+  assert.equal(full.rows.length, 140);
+
+  const empty = choosePointInTimeStats(many(0), many(142));
+  assert.equal(empty.provenance.source, "current_fallback");
+  assert.match(empty.provenance.reason!, /belum ada snapshot/);
+
+  const partial = choosePointInTimeStats(many(60), many(142));
+  assert.equal(partial.provenance.source, "current_fallback");
+  assert.match(partial.provenance.reason!, /belum cukup/);
 });
 
 test("kesegaran snapshot dibatasi 10 hari", () => {

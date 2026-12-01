@@ -454,6 +454,13 @@ export function useGetSyncStatus() {
 /* ─── Backtest Model Poisson vs Pasar ─── */
 export interface ModelBacktestReportData {
   generatedAt: string;
+  statsProvenance?: {
+    source: "snapshot" | "current_fallback";
+    snapshotRows: number;
+    currentRows: number;
+    reason?: string;
+    asOf: string;
+  };
   oddsRowsLoaded: number;
   fixturesTotal: number;
   skippedNoStats: number;
