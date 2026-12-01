@@ -50995,9 +50995,9 @@ async function fetchActiveLeagueSlugs(apiKey) {
   }
 }
 async function fetchLeagueEvents(leagueSlug, apiKey) {
-  const cached3 = leagueEventsCache.get(leagueSlug);
-  if (cached3 && Date.now() - cached3.at < LEAGUE_EVENTS_CACHE_MS) {
-    return cached3.events;
+  const cached4 = leagueEventsCache.get(leagueSlug);
+  if (cached4 && Date.now() - cached4.at < LEAGUE_EVENTS_CACHE_MS) {
+    return cached4.events;
   }
   const collected = [];
   const seen = /* @__PURE__ */ new Set();
@@ -58393,8 +58393,8 @@ function teamStatsCacheKey(teamName, leagueSlug) {
 async function findTeamStatsCached(teamName, leagueSlug, cache) {
   if (!cache) return findTeamStats(teamName, leagueSlug);
   const key = teamStatsCacheKey(teamName, leagueSlug);
-  const cached3 = cache.get(key);
-  if (cached3) return cached3;
+  const cached4 = cache.get(key);
+  if (cached4) return cached4;
   const stats = await findTeamStats(teamName, leagueSlug);
   cache.set(key, stats);
   return stats;
@@ -58516,8 +58516,8 @@ function fairProbabilityForLabel(label, odds, line) {
 }
 async function resolveLeagueAverages(leagueSlug) {
   const key = leagueSlug.trim().toLowerCase();
-  const cached3 = leagueAverageCache.get(key);
-  if (cached3 && Date.now() - cached3.at < LEAGUE_AVERAGE_TTL_MS) return cached3.value;
+  const cached4 = leagueAverageCache.get(key);
+  if (cached4 && Date.now() - cached4.at < LEAGUE_AVERAGE_TTL_MS) return cached4.value;
   try {
     const { data, error } = await supabase.from("team_season_stats").select("team_name, season, stats_goals_scored, stats_goals_conceded").eq("league_slug", leagueSlug).order("season", { ascending: false }).limit(400);
     if (error || !data || data.length === 0) {
@@ -87706,8 +87706,8 @@ function hydrateJob(row) {
   };
 }
 async function loadJob(jobId) {
-  const cached3 = batchJobs.get(jobId);
-  if (cached3) return cached3;
+  const cached4 = batchJobs.get(jobId);
+  if (cached4) return cached4;
   const { data, error } = await supabase.from("scan_jobs").select("*").eq("id", jobId).gt("updated_at", new Date(Date.now() - SCAN_JOB_TTL_MS).toISOString()).maybeSingle();
   if (error) {
     logger.warn({ error, jobId }, "BATCH SCANNER: gagal membaca job tersimpan");
@@ -91640,6 +91640,312 @@ async function getModelBacktest(force = false) {
   return value;
 }
 
+// src/services/ticket-counterfactual.ts
+init_supabase_client();
+init_logger();
+
+// src/lib/live-ticket-report.ts
+init_llm_ledger();
+init_market_label();
+var LIVE_VARIANTS = ["Utama", "Booster", "Jackpot"];
+function variantOfTicketName(name) {
+  if (!name) return null;
+  for (const variant of LIVE_VARIANTS) {
+    if (name.startsWith(`Tiket ${variant}`)) return variant;
+  }
+  return null;
+}
+function selectLiveReportTickets(tickets, legs) {
+  const legsByTicket = /* @__PURE__ */ new Map();
+  for (const leg of legs) {
+    const list = legsByTicket.get(leg.parlay_id);
+    if (list) list.push(leg);
+    else legsByTicket.set(leg.parlay_id, [leg]);
+  }
+  const isLateRecorded = (ticket) => {
+    if (!ticket.created_at) return false;
+    const recordedAt = new Date(ticket.created_at).getTime();
+    if (!Number.isFinite(recordedAt)) return false;
+    return (legsByTicket.get(ticket.id) ?? []).some((leg) => {
+      if (!leg.kickoffAt) return false;
+      const kickoff = new Date(leg.kickoffAt).getTime();
+      return Number.isFinite(kickoff) && kickoff <= recordedAt;
+    });
+  };
+  const ticketSignatureOf = (ticket, variant) => {
+    const legs2 = legsByTicket.get(ticket.id) ?? [];
+    if (legs2.length === 0) return null;
+    const parts = [];
+    for (const leg of legs2) {
+      if (leg.fixtureId == null) return null;
+      const key = marketKeyForFriendlyLabel(leg.marketLabel) ?? marketKeyForLabel(leg.marketLabel);
+      parts.push(`${leg.fixtureId}:${key ?? (leg.marketLabel ?? "?").trim().toLowerCase()}`);
+    }
+    return `${variant}|${parts.sort().join(",")}`;
+  };
+  const byVariant = /* @__PURE__ */ new Map();
+  let legacyTickets = 0;
+  let lateRecordedTickets = 0;
+  let duplicateTickets = 0;
+  const seenSignatures = /* @__PURE__ */ new Set();
+  const chronological = tickets.slice().sort((a, b) => String(a.created_at ?? "").localeCompare(String(b.created_at ?? "")));
+  for (const ticket of chronological) {
+    const variant = variantOfTicketName(ticket.parlay_name);
+    if (!variant) {
+      legacyTickets += 1;
+      continue;
+    }
+    if (isLateRecorded(ticket)) {
+      lateRecordedTickets += 1;
+      continue;
+    }
+    const signature = ticketSignatureOf(ticket, variant);
+    if (signature) {
+      if (seenSignatures.has(signature)) {
+        duplicateTickets += 1;
+        continue;
+      }
+      seenSignatures.add(signature);
+    }
+    const list = byVariant.get(variant);
+    if (list) list.push(ticket);
+    else byVariant.set(variant, [ticket]);
+  }
+  return { byVariant, legsByTicket, legacyTickets, lateRecordedTickets, duplicateTickets };
+}
+
+// src/lib/ticket-counterfactual.ts
+var SETTLED = /* @__PURE__ */ new Set(["WIN", "LOSS", "PUSH", "HALF_WIN", "HALF_LOSS"]);
+var HITS = /* @__PURE__ */ new Set(["WIN", "HALF_WIN"]);
+var clip = (p) => Math.min(0.999, Math.max(1e-3, p));
+var newAcc = () => ({
+  n: 0,
+  actual: 0,
+  expOld: 0,
+  expNew: 0,
+  brierOld: 0,
+  brierNew: 0,
+  llOld: 0,
+  llNew: 0,
+  zeroOld: 1,
+  zeroNew: 1,
+  sumOld: 0,
+  sumNew: 0
+});
+function scoreOf(acc, which) {
+  if (acc.n === 0) {
+    return { expectedWins: 0, brier: null, logLoss: null, probZeroWins: null, avgPromised: null };
+  }
+  return which === "old" ? {
+    expectedWins: acc.expOld,
+    brier: acc.brierOld / acc.n,
+    logLoss: acc.llOld / acc.n,
+    probZeroWins: acc.zeroOld,
+    avgPromised: acc.sumOld / acc.n
+  } : {
+    expectedWins: acc.expNew,
+    brier: acc.brierNew / acc.n,
+    logLoss: acc.llNew / acc.n,
+    probZeroWins: acc.zeroNew,
+    avgPromised: acc.sumNew / acc.n
+  };
+}
+function buildTicketCounterfactual(tickets) {
+  let skippedIncomplete = 0;
+  let withoutFair = 0;
+  const byVariant = /* @__PURE__ */ new Map();
+  const overall = newAcc();
+  let legTotal = 0;
+  let legHits = 0;
+  let legStoredSum = 0;
+  let legStoredN = 0;
+  let legFairSum = 0;
+  let legFairN = 0;
+  for (const ticket of tickets) {
+    const status = ticket.status.toLowerCase();
+    if (status !== "won" && status !== "lost") continue;
+    if (ticket.legs.length === 0 || ticket.legs.some((l) => !l.result || !SETTLED.has(l.result))) {
+      skippedIncomplete += 1;
+      continue;
+    }
+    const actual = status === "won" ? 1 : 0;
+    const pOld = ticket.promisedProb != null && ticket.promisedProb > 0 && ticket.promisedProb < 1 ? ticket.promisedProb : ticket.legs.every((l) => l.storedProb != null) ? ticket.legs.reduce((acc2, l) => acc2 * l.storedProb, 1) : null;
+    if (pOld == null) {
+      skippedIncomplete += 1;
+      continue;
+    }
+    const fairCovered = ticket.legs.every((l) => l.fairProb != null && l.fairProb > 0 && l.fairProb < 1);
+    if (!fairCovered) withoutFair += 1;
+    for (const leg of ticket.legs) {
+      legTotal += 1;
+      if (leg.result && HITS.has(leg.result)) legHits += 1;
+      if (leg.storedProb != null) {
+        legStoredSum += leg.storedProb;
+        legStoredN += 1;
+      }
+      if (leg.fairProb != null) {
+        legFairSum += leg.fairProb;
+        legFairN += 1;
+      }
+    }
+    if (!fairCovered) continue;
+    const pNew = ticket.legs.reduce((acc2, l) => acc2 * l.fairProb, 1);
+    const acc = byVariant.get(ticket.variant) ?? newAcc();
+    for (const target of [acc, overall]) {
+      target.n += 1;
+      target.actual += actual;
+      target.expOld += pOld;
+      target.expNew += pNew;
+      target.brierOld += (pOld - actual) ** 2;
+      target.brierNew += (pNew - actual) ** 2;
+      target.llOld += -(actual * Math.log(clip(pOld)) + (1 - actual) * Math.log(1 - clip(pOld)));
+      target.llNew += -(actual * Math.log(clip(pNew)) + (1 - actual) * Math.log(1 - clip(pNew)));
+      target.zeroOld *= 1 - pOld;
+      target.zeroNew *= 1 - pNew;
+      target.sumOld += pOld;
+      target.sumNew += pNew;
+    }
+    byVariant.set(ticket.variant, acc);
+  }
+  const variants = ["Utama", "Booster", "Jackpot"].map((variant) => {
+    const acc = byVariant.get(variant) ?? newAcc();
+    return {
+      variant,
+      tickets: acc.n,
+      actualWins: acc.actual,
+      oldSystem: scoreOf(acc, "old"),
+      newSystem: scoreOf(acc, "new")
+    };
+  });
+  const oldS = scoreOf(overall, "old");
+  const newS = scoreOf(overall, "new");
+  let verdict;
+  if (overall.n === 0) {
+    verdict = "Belum ada tiket settled yang bisa dinilai kontrafaktual (cakupan fair ledger belum lengkap).";
+  } else {
+    const gapOld = Math.abs(oldS.expectedWins - overall.actual);
+    const gapNew = Math.abs(newS.expectedWins - overall.actual);
+    const closer = gapNew < gapOld ? "sistem BARU (pasar murni)" : gapOld < gapNew ? "sistem LAMA" : "keduanya setara";
+    verdict = `${overall.n} tiket settled dinilai ulang: kemenangan aktual ${overall.actual}. Sistem lama mengharapkan ${oldS.expectedWins.toFixed(1)} kemenangan (peluang nol-menang ${(100 * (oldS.probZeroWins ?? 0)).toFixed(1)}%), sistem baru mengharapkan ${newS.expectedWins.toFixed(1)} (peluang nol-menang ${(100 * (newS.probZeroWins ?? 0)).toFixed(1)}%). Yang lebih dekat ke kenyataan: ${closer}. ` + (overall.actual === 0 ? "Nol kemenangan bukan keajaiban statistik di bawah sistem baru \u2014 memang itulah hasil yang paling mungkin; janji sistem lama membuat nol kemenangan terlihat lebih mengejutkan daripada seharusnya." : "Bandingkan juga Brier/log-loss per tiket di rincian varian sebelum menyimpulkan.");
+  }
+  return {
+    evaluatedTickets: overall.n,
+    skippedIncomplete,
+    ticketsWithoutFairCoverage: withoutFair,
+    actualWins: overall.actual,
+    variants,
+    overall: { oldSystem: oldS, newSystem: newS },
+    legs: {
+      total: legTotal,
+      hitRate: legTotal > 0 ? legHits / legTotal : null,
+      avgStoredProb: legStoredN > 0 ? legStoredSum / legStoredN : null,
+      avgFairProb: legFairN > 0 ? legFairSum / legFairN : null
+    },
+    verdict
+  };
+}
+
+// src/services/ticket-counterfactual.ts
+init_market_label();
+init_llm_ledger();
+var PAGE3 = 1e3;
+var cached2 = null;
+var CACHE_TTL_MS3 = 10 * 60 * 1e3;
+async function loadAll(table, columns, orderBy) {
+  const rows = [];
+  for (let from = 0; ; from += PAGE3) {
+    const { data, error } = await supabase.from(table).select(columns).order(orderBy, { ascending: true }).range(from, from + PAGE3 - 1);
+    if (error) throw new Error(`Gagal membaca ${table}: ${error.message}`);
+    const page = data ?? [];
+    rows.push(...page);
+    if (page.length < PAGE3) break;
+  }
+  return rows;
+}
+async function getTicketCounterfactual(force = false) {
+  if (!force && cached2 && Date.now() - cached2.at < CACHE_TTL_MS3) return cached2.value;
+  if (!supabase) throw new Error("Supabase client not initialised");
+  const tickets = await loadAll("parlays", "id, parlay_name, status, win_probability, created_at", "created_at");
+  const ticketIds = tickets.map((t) => t.id);
+  const rawLegs = [];
+  for (let i = 0; i < ticketIds.length; i += 200) {
+    const { data, error } = await supabase.from("parlay_legs").select("parlay_id, odds, result, fixture_id, market, selection, probability").in("parlay_id", ticketIds.slice(i, i + 200));
+    if (error) throw new Error(`Gagal membaca parlay_legs: ${error.message}`);
+    rawLegs.push(...data ?? []);
+  }
+  const fixtureIds = [...new Set(rawLegs.map((l) => Number(l.fixture_id)).filter(Number.isFinite))];
+  const kickoffByFixture = /* @__PURE__ */ new Map();
+  for (let i = 0; i < fixtureIds.length; i += 200) {
+    const { data, error } = await supabase.from("fixtures").select("fixture_id, fixture_date").in("fixture_id", fixtureIds.slice(i, i + 200));
+    if (error) throw new Error(`Gagal membaca fixtures: ${error.message}`);
+    for (const f of data ?? []) {
+      kickoffByFixture.set(Number(f.fixture_id), f.fixture_date ?? null);
+    }
+  }
+  const liveLegs = rawLegs.map((leg) => ({
+    parlay_id: leg.parlay_id,
+    odds: leg.odds,
+    result: leg.result,
+    fixtureId: leg.fixture_id ?? null,
+    marketLabel: leg.selection ?? leg.market ?? null,
+    kickoffAt: leg.fixture_id != null ? kickoffByFixture.get(Number(leg.fixture_id)) ?? null : null
+  }));
+  const selected = selectLiveReportTickets(tickets, liveLegs);
+  const keptIds = /* @__PURE__ */ new Set();
+  for (const list of selected.byVariant.values()) for (const t of list) keptIds.add(t.id);
+  const rawByTicket = /* @__PURE__ */ new Map();
+  for (const leg of rawLegs) {
+    if (!keptIds.has(leg.parlay_id)) continue;
+    const list = rawByTicket.get(leg.parlay_id) ?? [];
+    list.push(leg);
+    rawByTicket.set(leg.parlay_id, list);
+  }
+  const keptFixtureIds = [...new Set(
+    [...rawByTicket.values()].flat().map((l) => Number(l.fixture_id)).filter(Number.isFinite)
+  )];
+  const fairByFixtureMarket = /* @__PURE__ */ new Map();
+  for (let i = 0; i < keptFixtureIds.length; i += 50) {
+    const { data, error } = await supabase.from("prediction_selections").select("fixture_id, market_key, p_market_fair, close_fair_prob, analysed_at").in("fixture_id", keptFixtureIds.slice(i, i + 50).map(String)).order("analysed_at", { ascending: false }).limit(5e3);
+    if (error) throw new Error(`Gagal membaca prediction_selections: ${error.message}`);
+    for (const row of data ?? []) {
+      const key = `${String(row["fixture_id"])}|${String(row["market_key"])}`;
+      const close = row["close_fair_prob"] != null ? Number(row["close_fair_prob"]) : null;
+      const fair = close ?? (row["p_market_fair"] != null ? Number(row["p_market_fair"]) : null);
+      if (fair == null || !Number.isFinite(fair) || fair <= 0 || fair >= 1) continue;
+      if (close != null) fairByFixtureMarket.set(key, fair);
+      else if (!fairByFixtureMarket.has(key)) fairByFixtureMarket.set(key, fair);
+    }
+  }
+  const inputs = [];
+  for (const [variant, list] of selected.byVariant) {
+    for (const ticket of list) {
+      const legs = (rawByTicket.get(ticket.id) ?? []).map((leg) => {
+        const label = leg.selection ?? leg.market ?? null;
+        const marketKey2 = label ? marketKeyForFriendlyLabel(label) ?? marketKeyForLabel(label) : null;
+        return {
+          result: leg.result,
+          storedProb: leg.probability != null ? Number(leg.probability) : null,
+          fairProb: marketKey2 && leg.fixture_id != null ? fairByFixtureMarket.get(`${String(leg.fixture_id)}|${marketKey2}`) ?? null : null
+        };
+      });
+      inputs.push({
+        id: ticket.id,
+        variant,
+        status: (ticket.status ?? "").toLowerCase(),
+        promisedProb: ticket.win_probability != null ? Number(ticket.win_probability) : null,
+        legs
+      });
+    }
+  }
+  const value = buildTicketCounterfactual(inputs);
+  cached2 = { at: Date.now(), value };
+  logger.info(
+    { evaluated: value.evaluatedTickets, actualWins: value.actualWins },
+    "[TICKET-COUNTERFACTUAL] laporan dibuat"
+  );
+  return value;
+}
+
 // src/services/warehouse-backtest.ts
 init_supabase_client();
 init_logger();
@@ -92046,10 +92352,10 @@ function buildHtSamples(rows) {
 // src/services/warehouse-backtest.ts
 var VALIDATION_FROM = "2024-08-01";
 var ELO_GRID = [0, 0.25, 0.5, 0.75, 1, 1.5];
-var CACHE_TTL_MS3 = 30 * 60 * 1e3;
-var cached2 = null;
+var CACHE_TTL_MS4 = 30 * 60 * 1e3;
+var cached3 = null;
 async function getWarehouseBacktest(force = false) {
-  if (!force && cached2 && Date.now() - cached2.at < CACHE_TTL_MS3) return cached2.value;
+  if (!force && cached3 && Date.now() - cached3.at < CACHE_TTL_MS4) return cached3.value;
   if (!supabase) throw new Error("Supabase client not initialised");
   const today = (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
   const rows = await collectPagedRows(async (from, to) => {
@@ -92126,7 +92432,7 @@ async function getWarehouseBacktest(force = false) {
       return { full, validation, note };
     })()
   };
-  cached2 = { at: Date.now(), value };
+  cached3 = { at: Date.now(), value };
   logger.info(
     { matches: rows.length, samples: samples.length, skippedNoPrior: preparation.skippedNoPrior },
     "[WAREHOUSE-BACKTEST] laporan dibuat"
@@ -92162,6 +92468,14 @@ router13.get("/learning/model-backtest", async (_req, res) => {
   } catch (error) {
     logger.error({ error }, "[MODEL-BACKTEST] Failed to build report");
     res.status(500).json({ error: "Failed to load model backtest" });
+  }
+});
+router13.get("/learning/ticket-counterfactual", async (_req, res) => {
+  try {
+    res.json(await getTicketCounterfactual());
+  } catch (error) {
+    logger.error({ error }, "[TICKET-COUNTERFACTUAL] Failed to build report");
+    res.status(500).json({ error: "Failed to load ticket counterfactual report" });
   }
 });
 router13.get("/learning/warehouse-backtest", async (_req, res) => {

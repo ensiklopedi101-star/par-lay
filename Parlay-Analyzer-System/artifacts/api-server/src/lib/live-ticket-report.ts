@@ -173,11 +173,24 @@ function buildSlice(
   };
 }
 
-export function buildLiveTicketReport(
+export interface SelectedLiveTickets {
+  byVariant: Map<LiveVariant, LiveTicketRow[]>;
+  legsByTicket: Map<string, LiveTicketLegRow[]>;
+  legacyTickets: number;
+  lateRecordedTickets: number;
+  duplicateTickets: number;
+}
+
+/**
+ * Penyaring tiket yang layak jadi bukti: varian resmi saja, bukan
+ * tercemar look-ahead, bukan duplikat komposisi. Dipakai bersama oleh
+ * laporan live dan backtest kontrafaktual agar keduanya selalu
+ * menilai himpunan tiket yang sama persis.
+ */
+export function selectLiveReportTickets(
   tickets: LiveTicketRow[],
   legs: LiveTicketLegRow[],
-  ledger: LedgerProgressInput,
-): LiveTicketReport {
+): SelectedLiveTickets {
   const legsByTicket = new Map<string, LiveTicketLegRow[]>();
   for (const leg of legs) {
     const list = legsByTicket.get(leg.parlay_id);
@@ -255,6 +268,16 @@ export function buildLiveTicketReport(
     if (list) list.push(ticket);
     else byVariant.set(variant, [ticket]);
   }
+  return { byVariant, legsByTicket, legacyTickets, lateRecordedTickets, duplicateTickets };
+}
+
+export function buildLiveTicketReport(
+  tickets: LiveTicketRow[],
+  legs: LiveTicketLegRow[],
+  ledger: LedgerProgressInput,
+): LiveTicketReport {
+  const { byVariant, legsByTicket, legacyTickets, lateRecordedTickets, duplicateTickets } =
+    selectLiveReportTickets(tickets, legs);
 
   const variants = LIVE_VARIANTS.map((variant) =>
     buildSlice(variant, byVariant.get(variant) ?? [], legsByTicket),
