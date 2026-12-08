@@ -51370,17 +51370,31 @@ async function saveEventAndOdds(event, leagueSlug, leagueIdMap, requestedMarkets
   await saveOddsMovementBatch(event.id, movementPayloads);
   return oddsPayloads.length;
 }
+function orderEventsForSync(events, state, now = Date.now()) {
+  const dayMs = 24 * 60 * 60 * 1e3;
+  return events.filter((e) => !state.freshIds.has(e.id)).slice().sort((a, b) => {
+    const aTime = new Date(a.date).getTime();
+    const bTime = new Date(b.date).getTime();
+    const aUrgent = aTime - now <= dayMs ? 0 : 1;
+    const bUrgent = bTime - now <= dayMs ? 0 : 1;
+    if (aUrgent !== bUrgent) return aUrgent - bUrgent;
+    const aNever = state.lastCapturedAtById.has(a.id) ? 1 : 0;
+    const bNever = state.lastCapturedAtById.has(b.id) ? 1 : 0;
+    if (aNever !== bNever) return aNever - bNever;
+    return aTime - bTime;
+  });
+}
 async function getAlreadySyncedEventIds(eventIds, requestedBookmakers, requestedMarkets = DEFAULT_MARKETS) {
-  if (eventIds.length === 0) return /* @__PURE__ */ new Set();
+  if (eventIds.length === 0) return { freshIds: /* @__PURE__ */ new Set(), lastCapturedAtById: /* @__PURE__ */ new Map() };
   const data = [];
   const freshCutoffIso = new Date(
-    Date.now() - ODDS_REFRESH_HOURS * 60 * 60 * 1e3
+    Date.now() - SYNC_COVERAGE_LOOKBACK_DAYS * 24 * 60 * 60 * 1e3
   ).toISOString();
   for (let from = 0; ; from += SUPABASE_PAGE_SIZE) {
     const { data: page, error } = await supabase.from("odds_history").select("match_id, bookmaker, market_type, captured_at").in("match_id", eventIds.map((id) => String(id))).gte("captured_at", freshCutoffIso).order("match_id", { ascending: true }).order("bookmaker", { ascending: true }).order("market_type", { ascending: true }).order("captured_at", { ascending: true }).range(from, from + SUPABASE_PAGE_SIZE - 1);
     if (error) {
       logger.error({ error }, "Failed to fetch already synced odds");
-      return /* @__PURE__ */ new Set();
+      return { freshIds: /* @__PURE__ */ new Set(), lastCapturedAtById: /* @__PURE__ */ new Map() };
     }
     const rows = page ?? [];
     data.push(...rows);
@@ -51389,10 +51403,17 @@ async function getAlreadySyncedEventIds(eventIds, requestedBookmakers, requested
   const configured = new Set(requestedBookmakers.map(normalizeBookmakerName).filter(Boolean));
   const freshCutoff = Date.now() - ODDS_REFRESH_HOURS * 60 * 60 * 1e3;
   const marketsByEventAndBookmaker = /* @__PURE__ */ new Map();
+  const lastCapturedAtById = /* @__PURE__ */ new Map();
   for (const row of data ?? []) {
     const eventId = Number(row.match_id);
     if (!Number.isFinite(eventId)) continue;
-    if (!row.captured_at || new Date(row.captured_at).getTime() < freshCutoff) continue;
+    if (!row.captured_at) continue;
+    const capturedAt = new Date(row.captured_at).getTime();
+    if (Number.isFinite(capturedAt)) {
+      const prev = lastCapturedAtById.get(eventId) ?? 0;
+      if (capturedAt > prev) lastCapturedAtById.set(eventId, capturedAt);
+    }
+    if (capturedAt < freshCutoff) continue;
     const marketClass = classifyOddsMarket(row.market_type);
     if (!marketClass) continue;
     const key = `${eventId}::${normalizeBookmakerName(String(row.bookmaker))}`;
@@ -51400,7 +51421,7 @@ async function getAlreadySyncedEventIds(eventIds, requestedBookmakers, requested
     marketsByEventAndBookmaker.get(key).add(marketClass);
   }
   const requiredMarkets = new Set(requestedMarkets);
-  return new Set(
+  const freshIds = new Set(
     eventIds.filter(
       (eventId) => Array.from(configured).some((bookmaker) => {
         const classes = marketsByEventAndBookmaker.get(`${eventId}::${bookmaker}`);
@@ -51408,6 +51429,7 @@ async function getAlreadySyncedEventIds(eventIds, requestedBookmakers, requested
       })
     )
   );
+  return { freshIds, lastCapturedAtById };
 }
 async function ensureScheduleSaved(events, leagueSlug, leagueIdMap) {
   if (events.length === 0) return 0;
@@ -51518,8 +51540,9 @@ async function fetchAndSaveLeagueOdds(league, apiKey, bookmakers, leagueIdMap, o
     });
     const allIds = upcomingEvents.map((e) => e.id);
     const requestedBookmakers = bookmakers.split(",").map((name) => name.trim()).filter(Boolean);
-    const alreadySynced = await getAlreadySyncedEventIds(allIds, requestedBookmakers, options.markets);
-    let toFetch = upcomingEvents.filter((e) => !alreadySynced.has(e.id)).sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
+    const syncState = await getAlreadySyncedEventIds(allIds, requestedBookmakers, options.markets);
+    const alreadySynced = syncState.freshIds;
+    let toFetch = orderEventsForSync(upcomingEvents, syncState);
     if (maxEvents != null && maxEvents > 0) {
       toFetch = toFetch.slice(0, maxEvents);
     }
@@ -51916,7 +51939,7 @@ async function refreshOddsForFixtures(fixtureIds) {
   logger.info(summary, "[ODDS-READINESS] Fixture odds refresh complete");
   return summary;
 }
-var BASE_URL, SUPABASE_PAGE_SIZE, syncRunning, MAX_EVENTS_PER_SYNC, UPCOMING_WINDOW_DAYS, EVENTS_PAGE_SIZE, EVENTS_MAX_PAGES, DEFAULT_BOOKMAKERS, DEFAULT_SYNC_TIME_BUDGET_MS, DEFAULT_MARKETS, ODDS_REFRESH_HOURS, ACTIVE_LEAGUE_CACHE_MS, MAX_RATE_LIMIT_RETRIES, MAX_RATE_LIMIT_BACKOFF_SECONDS, activeLeagueCache, lastOddsRefreshState, DEFAULT_LEAGUES, RateLimitError, leagueEventsCache, scheduleSavedAt, LEAGUE_EVENTS_CACHE_MS;
+var BASE_URL, SUPABASE_PAGE_SIZE, syncRunning, MAX_EVENTS_PER_SYNC, UPCOMING_WINDOW_DAYS, EVENTS_PAGE_SIZE, EVENTS_MAX_PAGES, DEFAULT_BOOKMAKERS, DEFAULT_SYNC_TIME_BUDGET_MS, DEFAULT_MARKETS, ODDS_REFRESH_HOURS, SYNC_COVERAGE_LOOKBACK_DAYS, ACTIVE_LEAGUE_CACHE_MS, MAX_RATE_LIMIT_RETRIES, MAX_RATE_LIMIT_BACKOFF_SECONDS, activeLeagueCache, lastOddsRefreshState, DEFAULT_LEAGUES, RateLimitError, leagueEventsCache, scheduleSavedAt, LEAGUE_EVENTS_CACHE_MS;
 var init_odds_fetcher = __esm({
   "src/services/odds-fetcher.ts"() {
     "use strict";
@@ -51936,7 +51959,8 @@ var init_odds_fetcher = __esm({
     DEFAULT_BOOKMAKERS = "1xbet,M88";
     DEFAULT_SYNC_TIME_BUDGET_MS = 45e3;
     DEFAULT_MARKETS = ["ML", "Totals", "AH", "HT", "BTTS"];
-    ODDS_REFRESH_HOURS = 6;
+    ODDS_REFRESH_HOURS = 2;
+    SYNC_COVERAGE_LOOKBACK_DAYS = 14;
     ACTIVE_LEAGUE_CACHE_MS = 6 * 60 * 60 * 1e3;
     MAX_RATE_LIMIT_RETRIES = 2;
     MAX_RATE_LIMIT_BACKOFF_SECONDS = 300;
@@ -84558,6 +84582,38 @@ async function buildAutomationStatus(input) {
         hoursSince: predHours,
         state: lastPrediction == null ? "missing" : (predHours ?? 999) <= 48 ? "proven" : "stale",
         note: "Termasuk analisis manual dari pemindaian \u2014 bukti tugasnya bekerja, bukan bukti jadwalnya."
+      });
+      let coverageNote = "Tidak bisa menghitung cakupan dari database.";
+      let coverageState = "missing";
+      let coverageLast = null;
+      try {
+        const in24h = new Date(now.getTime() + 24 * 36e5).toISOString();
+        const in4d = new Date(now.getTime() + 4 * 24 * 36e5).toISOString();
+        const { data: upcomingFx } = await client.from("fixtures").select("fixture_id, fixture_date").gt("fixture_date", now.toISOString()).lte("fixture_date", in4d).limit(500);
+        const fxRows = upcomingFx ?? [];
+        if (fxRows.length > 0) {
+          const fxIds = fxRows.map((f) => Number(f.fixture_id));
+          const { data: preds } = await client.from("ai_predictions").select("fixture_id").in("fixture_id", fxIds);
+          const predicted = new Set((preds ?? []).map((r) => Number(r["fixture_id"])));
+          const unpred24 = fxRows.filter((f) => f.fixture_date <= in24h && !predicted.has(Number(f.fixture_id)));
+          const unpred4d = fxRows.filter((f) => !predicted.has(Number(f.fixture_id)));
+          coverageLast = unpred24[0]?.fixture_date ?? null;
+          coverageState = unpred24.length === 0 ? "proven" : "missing";
+          coverageNote = unpred24.length === 0 ? `Semua ${fxRows.filter((f) => f.fixture_date <= in24h).length} fixture \u226424 jam sudah terprediksi; ${unpred4d.length} fixture \u22644 hari masih dalam antrean.` : `${unpred24.length} fixture \u226424 jam BELUM terprediksi (terdekat ${unpred24[0]?.fixture_date}); total ${unpred4d.length} fixture \u22644 hari belum terprediksi.`;
+        } else {
+          coverageState = "waiting";
+          coverageNote = "Tidak ada fixture dalam 4 hari ke depan \u2014 tidak ada cakupan yang bisa dinilai.";
+        }
+      } catch (err) {
+        logger.debug({ err }, "Gagal menghitung cakupan analisis");
+      }
+      jobEvidence.push({
+        action: "coverage",
+        artifact: "fixture \u226424 jam tanpa prediksi",
+        lastArtifactAt: coverageLast,
+        hoursSince: null,
+        state: coverageState,
+        note: coverageNote
       });
       const lastRevalidated = await lastOf("ai_predictions", "last_revalidated_at", (q) => q.not("last_revalidated_at", "is", null));
       const revalHours = hoursSince(lastRevalidated);

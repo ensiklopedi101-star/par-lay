@@ -36,7 +36,16 @@ export function getSyncTimeBudgetMs(): number {
   return Number.isFinite(raw) && raw > 0 ? raw : DEFAULT_SYNC_TIME_BUDGET_MS;
 }
 export const DEFAULT_MARKETS: SupportedOddsMarket[] = ["ML", "Totals", "AH", "HT", "BTTS"];
-const ODDS_REFRESH_HOURS = 6;
+/* TTL refresh HARUS di bawah umur maksimum odds terverifikasi untuk
+ * analisis (MAX_VERIFIED_ODDS_AGE_MS, bawaan 3 jam di
+ * market-odds-readiness.ts). Saat TTL ini 6 jam, ada jendela 3–6 jam
+ * di mana fixture "sudah punya odds" tetapi engine menolaknya sebagai
+ * basi — analisis gagal sia-sia dan bisa kehilangan kick-off pada
+ * hari padat (audit cakupan 8 Des 2026). 2 jam memberi ruang satu
+ * siklus sync jam-an penuh sebelum odds kedaluwarsa untuk analisis. */
+const ODDS_REFRESH_HOURS = 2;
+/** Seberapa jauh ke belakang "pernah ter-cover" dinilai untuk prioritas sync. */
+const SYNC_COVERAGE_LOOKBACK_DAYS = 14;
 const ACTIVE_LEAGUE_CACHE_MS = 6 * 60 * 60 * 1000;
 const MAX_RATE_LIMIT_RETRIES = 2;
 const MAX_RATE_LIMIT_BACKOFF_SECONDS = 300;
@@ -905,12 +914,53 @@ async function saveEventAndOdds(
   return oddsPayloads.length;
 }
 
+export interface SyncCoverageState {
+  /** Event dengan snapshot lengkap lebih muda dari TTL refresh. */
+  freshIds: Set<number>;
+  /** Kapan terakhir event punya baris odds apa pun (dalam jendela lihat-balik). */
+  lastCapturedAtById: Map<number, number>;
+}
+
+/**
+ * Urutan pengambilan odds saat slot sync terbatas (audit cakupan
+ * 8 Des 2026). Sebelumnya semua event tak-segar diurutkan murni dari
+ * kick-off terdekat, sehingga pada hari padat satu liga (16 laga
+ * Championship dalam 4 hari) refresh event jauh bisa memakan slot
+ * event yang BELUM PERNAH ter-cover. Kini:
+ *   1. event ≤24 jam menuju kick-off lebih dulu (paling mendesak);
+ *   2. di dalam tingkat urgensi yang sama, yang belum pernah
+ *      ter-cover mendahului sekadar refresh;
+ *   3. lalu kick-off terdekat.
+ * Event yang masih segar (freshIds) dikeluarkan.
+ */
+export function orderEventsForSync<T extends { id: number; date: string }>(
+  events: T[],
+  state: SyncCoverageState,
+  now: number = Date.now(),
+): T[] {
+  const dayMs = 24 * 60 * 60 * 1000;
+  return events
+    .filter((e) => !state.freshIds.has(e.id))
+    .slice()
+    .sort((a, b) => {
+      const aTime = new Date(a.date).getTime();
+      const bTime = new Date(b.date).getTime();
+      const aUrgent = aTime - now <= dayMs ? 0 : 1;
+      const bUrgent = bTime - now <= dayMs ? 0 : 1;
+      if (aUrgent !== bUrgent) return aUrgent - bUrgent;
+      const aNever = state.lastCapturedAtById.has(a.id) ? 1 : 0;
+      const bNever = state.lastCapturedAtById.has(b.id) ? 1 : 0;
+      if (aNever !== bNever) return aNever - bNever;
+      return aTime - bTime;
+    });
+}
+
 async function getAlreadySyncedEventIds(
   eventIds: number[],
   requestedBookmakers: string[],
   requestedMarkets: SupportedOddsMarket[] = DEFAULT_MARKETS,
-): Promise<Set<number>> {
-  if (eventIds.length === 0) return new Set();
+): Promise<SyncCoverageState> {
+  if (eventIds.length === 0) return { freshIds: new Set(), lastCapturedAtById: new Map() };
   const data: Array<{
     match_id: string;
     bookmaker: string | null;
@@ -919,10 +969,12 @@ async function getAlreadySyncedEventIds(
   }> = [];
   /* Saring di database, bukan setelah semua baris diunduh. Untuk 140 event,
    * seluruh riwayat odds bisa puluhan ribu baris; yang relevan hanya baris
-   * lebih muda dari TTL (6 jam). Tanpa filter ini, sync menghabiskan puluhan
+   * dalam jendela lihat-balik cakupan (14 hari) — cukup untuk membedakan
+   * "belum pernah ter-cover" dari "pernah, kini basi", tanpa mengunduh
+   * seluruh sejarah. Tanpa filter ini, sync menghabiskan puluhan
    * round-trip PostgREST sebelum satu pun odds diambil. */
   const freshCutoffIso = new Date(
-    Date.now() - ODDS_REFRESH_HOURS * 60 * 60 * 1000,
+    Date.now() - SYNC_COVERAGE_LOOKBACK_DAYS * 24 * 60 * 60 * 1000,
   ).toISOString();
   for (let from = 0; ; from += SUPABASE_PAGE_SIZE) {
     const { data: page, error } = await supabase
@@ -937,7 +989,7 @@ async function getAlreadySyncedEventIds(
       .range(from, from + SUPABASE_PAGE_SIZE - 1);
     if (error) {
       logger.error({ error }, "Failed to fetch already synced odds");
-      return new Set();
+      return { freshIds: new Set(), lastCapturedAtById: new Map() };
     }
     const rows = (page ?? []) as typeof data;
     data.push(...rows);
@@ -946,10 +998,17 @@ async function getAlreadySyncedEventIds(
   const configured = new Set(requestedBookmakers.map(normalizeBookmakerName).filter(Boolean));
   const freshCutoff = Date.now() - ODDS_REFRESH_HOURS * 60 * 60 * 1000;
   const marketsByEventAndBookmaker = new Map<string, Set<SupportedOddsMarket>>();
+  const lastCapturedAtById = new Map<number, number>();
   for (const row of data ?? []) {
     const eventId = Number(row.match_id);
     if (!Number.isFinite(eventId)) continue;
-    if (!row.captured_at || new Date(row.captured_at).getTime() < freshCutoff) continue;
+    if (!row.captured_at) continue;
+    const capturedAt = new Date(row.captured_at).getTime();
+    if (Number.isFinite(capturedAt)) {
+      const prev = lastCapturedAtById.get(eventId) ?? 0;
+      if (capturedAt > prev) lastCapturedAtById.set(eventId, capturedAt);
+    }
+    if (capturedAt < freshCutoff) continue;
     const marketClass = classifyOddsMarket(row.market_type);
     if (!marketClass) continue;
     const key = `${eventId}::${normalizeBookmakerName(String(row.bookmaker))}`;
@@ -961,7 +1020,7 @@ async function getAlreadySyncedEventIds(
   // A fixture is considered fresh only when a configured bookmaker has a
   // fresh snapshot for every configured market class. This also re-fetches a
   // fixture after the admin enables a market that was not in the old sync.
-  return new Set(
+  const freshIds = new Set(
     eventIds.filter((eventId) =>
       Array.from(configured).some((bookmaker) => {
         const classes = marketsByEventAndBookmaker.get(`${eventId}::${bookmaker}`);
@@ -969,6 +1028,7 @@ async function getAlreadySyncedEventIds(
       }),
     ),
   );
+  return { freshIds, lastCapturedAtById };
 }
 
 /**
@@ -1162,10 +1222,9 @@ export async function fetchAndSaveLeagueOdds(
     });
     const allIds = upcomingEvents.map((e) => e.id);
     const requestedBookmakers = bookmakers.split(",").map((name) => name.trim()).filter(Boolean);
-    const alreadySynced = await getAlreadySyncedEventIds(allIds, requestedBookmakers, options.markets);
-    let toFetch = upcomingEvents
-      .filter((e) => !alreadySynced.has(e.id))
-      .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
+    const syncState = await getAlreadySyncedEventIds(allIds, requestedBookmakers, options.markets);
+    const alreadySynced = syncState.freshIds;
+    let toFetch = orderEventsForSync(upcomingEvents, syncState);
 
     if (maxEvents != null && maxEvents > 0) {
       toFetch = toFetch.slice(0, maxEvents);

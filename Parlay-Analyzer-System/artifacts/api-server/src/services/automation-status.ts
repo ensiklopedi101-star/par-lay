@@ -418,6 +418,52 @@ export async function buildAutomationStatus(input: {
         note: "Termasuk analisis manual dari pemindaian — bukti tugasnya bekerja, bukan bukti jadwalnya.",
       });
 
+      /* Cakupan analisis: fixture terdekat yang lolos tanpa prediksi
+       * adalah kegagalan paling mahal (kick-off tidak menunggu).
+       * Dinilai terpisah untuk ≤24 jam (kritis) dan ≤4 hari (pipa). */
+      let coverageNote = "Tidak bisa menghitung cakupan dari database.";
+      let coverageState: JobEvidence["state"] = "missing";
+      let coverageLast: string | null = null;
+      try {
+        const in24h = new Date(now.getTime() + 24 * 3_600_000).toISOString();
+        const in4d = new Date(now.getTime() + 4 * 24 * 3_600_000).toISOString();
+        const { data: upcomingFx } = await client
+          .from("fixtures")
+          .select("fixture_id, fixture_date")
+          .gt("fixture_date", now.toISOString())
+          .lte("fixture_date", in4d)
+          .limit(500);
+        const fxRows = (upcomingFx ?? []) as Array<{ fixture_id: number; fixture_date: string }>;
+        if (fxRows.length > 0) {
+          const fxIds = fxRows.map((f) => Number(f.fixture_id));
+          const { data: preds } = await client
+            .from("ai_predictions")
+            .select("fixture_id")
+            .in("fixture_id", fxIds);
+          const predicted = new Set((preds ?? []).map((r: any) => Number(r["fixture_id"])));
+          const unpred24 = fxRows.filter((f) => f.fixture_date <= in24h && !predicted.has(Number(f.fixture_id)));
+          const unpred4d = fxRows.filter((f) => !predicted.has(Number(f.fixture_id)));
+          coverageLast = unpred24[0]?.fixture_date ?? null;
+          coverageState = unpred24.length === 0 ? "proven" : "missing";
+          coverageNote = unpred24.length === 0
+            ? `Semua ${fxRows.filter((f) => f.fixture_date <= in24h).length} fixture ≤24 jam sudah terprediksi; ${unpred4d.length} fixture ≤4 hari masih dalam antrean.`
+            : `${unpred24.length} fixture ≤24 jam BELUM terprediksi (terdekat ${unpred24[0]?.fixture_date}); total ${unpred4d.length} fixture ≤4 hari belum terprediksi.`;
+        } else {
+          coverageState = "waiting";
+          coverageNote = "Tidak ada fixture dalam 4 hari ke depan — tidak ada cakupan yang bisa dinilai.";
+        }
+      } catch (err) {
+        logger.debug({ err }, "Gagal menghitung cakupan analisis");
+      }
+      jobEvidence.push({
+        action: "coverage",
+        artifact: "fixture ≤24 jam tanpa prediksi",
+        lastArtifactAt: coverageLast,
+        hoursSince: null,
+        state: coverageState,
+        note: coverageNote,
+      });
+
       const lastRevalidated = await lastOf("ai_predictions", "last_revalidated_at", (q) => q.not("last_revalidated_at", "is", null));
       const revalHours = hoursSince(lastRevalidated);
       jobEvidence.push({
