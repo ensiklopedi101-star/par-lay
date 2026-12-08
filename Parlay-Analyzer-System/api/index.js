@@ -57061,6 +57061,14 @@ function parseLearningPolicy(value) {
     excludedMarketFamilies: Array.from(new Set(excluded))
   };
 }
+function learningPolicySignature(policyInput) {
+  const policy = parseLearningPolicy(policyInput);
+  const excluded = MARKET_FAMILIES.filter((family) => policy.excludedMarketFamilies.includes(family));
+  return `c=${policy.minConfidence.toFixed(2)}|ev=${policy.minEvPercent.toFixed(2)}|x=${excluded.join(",")}`;
+}
+function sameLearningPolicy(a, b) {
+  return learningPolicySignature(a) === learningPolicySignature(b);
+}
 function isPolicyStrictlyTighter(candidate, baseline) {
   return candidate.minConfidence > baseline.minConfidence || candidate.minEvPercent > baseline.minEvPercent || candidate.excludedMarketFamilies.some((market) => !baseline.excludedMarketFamilies.includes(market));
 }
@@ -57596,6 +57604,13 @@ async function getClassifiedEvaluations(limit = 1e3) {
   }
   return rows;
 }
+async function findOpenProposalForBase(baseVersionId, candidatePolicy) {
+  const { data, error } = await supabase.from("ai_learning_prompt_proposals").select("id, title, rationale, status, gemini_confidence, confidence_rationale, training_sample_size, validation_sample_size, training_metrics, candidate_policy, created_at").eq("base_version_id", baseVersionId).in("status", [...OPEN_PROPOSAL_STATUSES]).order("created_at", { ascending: false }).limit(10);
+  if (error) throw new Error(`Failed to check open learning proposals: ${error.message}`);
+  const rows = data ?? [];
+  if (!candidatePolicy) return rows[0] ?? null;
+  return rows.find((row) => sameLearningPolicy(row.candidate_policy, candidatePolicy)) ?? null;
+}
 async function generateLearningPromptProposal() {
   const active = await ensureActivePromptVersion();
   if (!active.id) throw new Error("No active learning prompt version is available");
@@ -57677,6 +57692,14 @@ ${JSON.stringify({
   }
   if (!isPolicyStrictlyTighter(boundedCandidate, baselinePolicy)) {
     throw new Error("Belum ada perubahan kebijakan yang cukup didukung untuk dibuat menjadi kandidat.");
+  }
+  const duplicate = await findOpenProposalForBase(String(active.id), boundedCandidate);
+  if (duplicate) {
+    logger.info(
+      { proposalId: duplicate.id, title: duplicate.title },
+      "[LEARNING] Proposal duplikat ditahan \u2014 kandidat identik sudah terbuka untuk basis ini"
+    );
+    return { ...duplicate, duplicateSuppressed: true };
   }
   if (split.validation.length < MIN_PROPOSAL_VALIDATION_SAMPLES) {
     throw new Error("Data holdout terlalu sedikit untuk backtest.");
@@ -57915,7 +57938,12 @@ async function runAutonomousLearningCycle() {
         summary.reason = "insufficient_audited_history";
       } else {
         let proposal = null;
-        try {
+        const activeForDedupe = await ensureActivePromptVersion();
+        const openProposal = activeForDedupe.id ? await findOpenProposalForBase(String(activeForDedupe.id)) : null;
+        if (openProposal) {
+          proposal = { ...openProposal, reusedExisting: true };
+          summary.proposalReused = true;
+        } else try {
           proposal = await generateLearningPromptProposal();
         } catch (generationError) {
           const message = generationError instanceof Error ? generationError.message : String(generationError);
@@ -58064,7 +58092,7 @@ function validateProposalPolicy(candidateInput, baselineInput) {
 function formatPolicyBacktest(metrics) {
   return `${metrics.selected}/${metrics.totalSettled} selections; hit ${metrics.hitRate == null ? "n/a" : `${(metrics.hitRate * 100).toFixed(1)}%`}; ROI ${metrics.roiPerBet == null ? "n/a" : `${(metrics.roiPerBet * 100).toFixed(1)}%`}`;
 }
-var import_node_crypto2, MIN_TRAINING_SAMPLES, MIN_VALIDATION_SAMPLES, MIN_PROPOSAL_TRAINING_SAMPLES, MIN_PROPOSAL_VALIDATION_SAMPLES, MAX_EVALUATIONS_PER_CLASSIFY, MAX_BACKTEST_SAMPLES, AUTO_PROMOTION_CONFIDENCE_THRESHOLD, MAX_AUTO_CLASSIFICATION_BATCHES, ACTIVE_PROMPT_CACHE_MS, OUTCOMES, EVALUATION_CATEGORIES, activePromptCache, activePromptFailureCache;
+var import_node_crypto2, MIN_TRAINING_SAMPLES, MIN_VALIDATION_SAMPLES, MIN_PROPOSAL_TRAINING_SAMPLES, MIN_PROPOSAL_VALIDATION_SAMPLES, MAX_EVALUATIONS_PER_CLASSIFY, MAX_BACKTEST_SAMPLES, AUTO_PROMOTION_CONFIDENCE_THRESHOLD, MAX_AUTO_CLASSIFICATION_BATCHES, ACTIVE_PROMPT_CACHE_MS, OUTCOMES, EVALUATION_CATEGORIES, activePromptCache, activePromptFailureCache, OPEN_PROPOSAL_STATUSES;
 var init_prompt_learning = __esm({
   "src/services/prompt-learning.ts"() {
     "use strict";
@@ -58096,6 +58124,7 @@ var init_prompt_learning = __esm({
     ];
     activePromptCache = null;
     activePromptFailureCache = null;
+    OPEN_PROPOSAL_STATUSES = ["draft", "backtested", "insufficient_data"];
   }
 });
 

@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import {
   BASELINE_LEARNING_POLICY,
   buildLearningPolicyAddendum,
+  learningPolicySignature,
   parseLearningPolicy,
+  sameLearningPolicy,
 } from "./learning-policy";
 
 /**
@@ -58,6 +60,27 @@ test("addendum default menyatakan confidence bukan gerbang", () => {
 test("addendum menyebut confidence bila admin menaikkannya secara sadar", () => {
   const addendum = buildLearningPolicyAddendum({ minConfidence: 7.5 });
   assert.match(addendum, /confidence di bawah 7\.5/i);
+});
+
+test("tanda tangan kebijakan: urutan eksklusi dan format angka tidak mengubah identitas", () => {
+  assert.equal(
+    learningPolicySignature({ minConfidence: 7.5, minEvPercent: 0, excludedMarketFamilies: ["Totals", "AH"] }),
+    learningPolicySignature({ minConfidence: "7.50", minEvPercent: 0, excludedMarketFamilies: ["AH", "Totals"] }),
+  );
+  assert.ok(sameLearningPolicy(
+    { minConfidence: 7.5, minEvPercent: 0, excludedMarketFamilies: [] },
+    { minConfidence: 7.5, minEvPercent: 0, excludedMarketFamilies: [] },
+  ));
+});
+
+test("tanda tangan kebijakan: kandidat produksi yang berulang terdeteksi sama, yang beda tetap beda", () => {
+  // Dua ide yang menumpuk sebagai v2..v5 di produksi:
+  const confidenceFloor = { minConfidence: 7.5, minEvPercent: 0, excludedMarketFamilies: [] };
+  const totalsExclusion = { minConfidence: 6.5, minEvPercent: 0, excludedMarketFamilies: ["Totals"] };
+  assert.ok(sameLearningPolicy(confidenceFloor, { ...confidenceFloor }));
+  assert.ok(sameLearningPolicy(totalsExclusion, { minConfidence: 6.5, minEvPercent: 0, excludedMarketFamilies: ["Totals", "Totals"] }));
+  assert.ok(!sameLearningPolicy(confidenceFloor, totalsExclusion));
+  assert.ok(!sameLearningPolicy(confidenceFloor, { ...confidenceFloor, minEvPercent: 2.5 }));
 });
 
 test("keluarga market yang dikecualikan tetap dilaporkan", () => {

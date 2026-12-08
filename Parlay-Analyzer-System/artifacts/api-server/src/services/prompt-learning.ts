@@ -11,6 +11,7 @@ import {
   isPolicyNoWeaker,
   isPolicyStrictlyTighter,
   parseLearningPolicy,
+  sameLearningPolicy,
   splitChronologicalSamples,
   type LearningEvaluationSample,
   type LearningMarketFamily,
@@ -624,6 +625,29 @@ async function getClassifiedEvaluations(limit = 1000): Promise<LearningEvaluatio
   return rows;
 }
 
+/* Status proposal yang masih "terbuka": belum diputuskan admin dan belum
+ * terpromosi. Proposal terbuka untuk basis yang sama menahan pembuatan
+ * duplikat — lihat learningPolicySignature. Proposal `rejected` sengaja
+ * TIDAK menahan: admin sudah memutuskan ide itu selesai. */
+const OPEN_PROPOSAL_STATUSES = ["draft", "backtested", "insufficient_data"] as const;
+
+async function findOpenProposalForBase(
+  baseVersionId: string,
+  candidatePolicy?: LearningPolicy,
+): Promise<Record<string, unknown> | null> {
+  const { data, error } = await supabase
+    .from("ai_learning_prompt_proposals")
+    .select("id, title, rationale, status, gemini_confidence, confidence_rationale, training_sample_size, validation_sample_size, training_metrics, candidate_policy, created_at")
+    .eq("base_version_id", baseVersionId)
+    .in("status", [...OPEN_PROPOSAL_STATUSES])
+    .order("created_at", { ascending: false })
+    .limit(10);
+  if (error) throw new Error(`Failed to check open learning proposals: ${error.message}`);
+  const rows = (data ?? []) as Array<Record<string, unknown>>;
+  if (!candidatePolicy) return rows[0] ?? null;
+  return rows.find((row) => sameLearningPolicy(row.candidate_policy, candidatePolicy)) ?? null;
+}
+
 export async function generateLearningPromptProposal(): Promise<Record<string, unknown>> {
   const active = await ensureActivePromptVersion();
   if (!active.id) throw new Error("No active learning prompt version is available");
@@ -713,6 +737,18 @@ ${JSON.stringify({
   }
   if (!isPolicyStrictlyTighter(boundedCandidate, baselinePolicy)) {
     throw new Error("Belum ada perubahan kebijakan yang cukup didukung untuk dibuat menjadi kandidat.");
+  }
+  /* Dedupe di titik insert: kebijakan kandidat yang persis sama sudah
+   * pernah diusulkan untuk basis aktif yang sama dan masih terbuka —
+   * kembalikan proposal lama alih-alih menumpuk versi kandidat baru.
+   * Ini juga menahan jalur manual/admin, bukan hanya siklus otomatis. */
+  const duplicate = await findOpenProposalForBase(String(active.id), boundedCandidate);
+  if (duplicate) {
+    logger.info(
+      { proposalId: duplicate.id, title: duplicate.title },
+      "[LEARNING] Proposal duplikat ditahan — kandidat identik sudah terbuka untuk basis ini",
+    );
+    return { ...duplicate, duplicateSuppressed: true };
   }
   if (split.validation.length < MIN_PROPOSAL_VALIDATION_SAMPLES) {
     throw new Error("Data holdout terlalu sedikit untuk backtest.");
@@ -1069,7 +1105,20 @@ export async function runAutonomousLearningCycle(): Promise<Record<string, unkno
         summary.reason = "insufficient_audited_history";
       } else {
         let proposal: Record<string, unknown> | null = null;
-        try {
+        /* Dedupe lapis pertama: bila basis aktif sudah punya proposal
+         * terbuka, pakai ulang proposal itu dan backtest ulang dengan
+         * data terbaru — TANPA memanggil LLM lagi. Produksi terbukti
+         * menghasilkan kandidat identik berhari-hari (v2..v5); ide baru
+         * hanya lahir setelah proposal terbuka diputuskan (promosi,
+         * reject, atau basis berganti karena promosi). */
+        const activeForDedupe = await ensureActivePromptVersion();
+        const openProposal = activeForDedupe.id
+          ? await findOpenProposalForBase(String(activeForDedupe.id))
+          : null;
+        if (openProposal) {
+          proposal = { ...openProposal, reusedExisting: true };
+          summary.proposalReused = true;
+        } else try {
           proposal = await generateLearningPromptProposal();
         } catch (generationError) {
           const message = generationError instanceof Error ? generationError.message : String(generationError);
