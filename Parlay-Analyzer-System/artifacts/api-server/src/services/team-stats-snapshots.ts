@@ -40,7 +40,7 @@ export interface CaptureSnapshotsResult {
 
 async function readAllCurrentStats(supabase: SupabaseLike): Promise<TeamSeasonStatsRow[]> {
   const rows: TeamSeasonStatsRow[] = [];
-  const columns = `league_slug, season, team_name, team_key, ${STATS_BLOCK_COLUMNS.join(", ")}`;
+  const columns = `league_slug, season, team_name, team_key, updated_at, ${STATS_BLOCK_COLUMNS.join(", ")}`;
   for (let from = 0; ; from += PAGE) {
     const { data, error } = await supabase
       .from("team_season_stats")

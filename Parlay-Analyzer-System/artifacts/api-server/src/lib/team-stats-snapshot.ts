@@ -84,7 +84,26 @@ export function buildSnapshotRows(
 ): TeamStatsSnapshotRow[] {
   const weekKey = isoWeekKey(now);
   const snapshotAt = now.toISOString();
-  return rows.map((row) => {
+  /* `team_season_stats` boleh memuat lebih dari satu baris per
+   * (liga, musim, team_key) — varian nama yang berbagi team_key.
+   * Payload upsert dengan kunci konflik ganda ditolak Postgres
+   * ("cannot affect row a second time") dan menggagalkan SELURUH
+   * penangkapan; inilah yang membuat tabel snapshot kosong sampai
+   * 8 Des 2026. Dedupe di sini: baris dengan updated_at terbaru
+   * menang (tanpa updated_at, yang pertama dipertahankan). */
+  const deduped = new Map<string, TeamSeasonStatsRow>();
+  for (const row of rows) {
+    const key = `${row.league_slug}|${row.season}|${teamKeyOf(row)}`;
+    const prev = deduped.get(key);
+    if (!prev) {
+      deduped.set(key, row);
+      continue;
+    }
+    const prevAt = typeof prev["updated_at"] === "string" ? prev["updated_at"] : "";
+    const nextAt = typeof row["updated_at"] === "string" ? row["updated_at"] : "";
+    if (nextAt > prevAt) deduped.set(key, row);
+  }
+  return [...deduped.values()].map((row) => {
     const snapshot: TeamStatsSnapshotRow = {
       league_slug: row.league_slug,
       season: row.season,

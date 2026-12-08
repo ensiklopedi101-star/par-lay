@@ -40,6 +40,21 @@ test("buildSnapshotRows menyalin hanya 11 blok resmi + identitas pekan", () => {
   assert.equal("kolom_asing" in rows[0]!, false);
 });
 
+test("buildSnapshotRows mendedupe team_key ganda — yang updated_at terbaru menang", () => {
+  const rows = buildSnapshotRows(
+    [
+      { league_slug: "france-ligue-1", season: "2026-27", team_name: "Paris", team_key: "paris", stats_xg: { v: "lama" }, updated_at: "2026-11-01T00:00:00Z" },
+      { league_slug: "france-ligue-1", season: "2026-27", team_name: "PSG", team_key: "paris", stats_xg: { v: "baru" }, updated_at: "2026-11-20T00:00:00Z" },
+      { league_slug: "france-ligue-1", season: "2026-27", team_name: "Lyon", team_key: "lyon", stats_xg: { v: "satu" } },
+    ],
+    new Date("2026-11-29T02:00:00Z"),
+    "weekly_capture",
+  );
+  assert.equal(rows.length, 2);
+  const paris = rows.find((r) => r.team_key === "paris");
+  assert.deepEqual(paris!.stats_xg, { v: "baru" });
+});
+
 const snap = (team: string, at: string, marker: string): TeamStatsSnapshotRow => ({
   league_slug: "england-premier-league",
   season: "2026-27",
