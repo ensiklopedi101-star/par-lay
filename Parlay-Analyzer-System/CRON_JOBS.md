@@ -24,7 +24,7 @@ eksekusi di cron-job.org adalah tempat pertama memeriksa kegagalan.
 | # | Job | Jadwal saran | URL (tambahkan `?token=…&`) | Bukti berhasil |
 |---|---|---|---|---|
 | 1 | keep-alive | tiap 30 mnt | `action=keep-alive` | 200 + `staleRunsClosed` |
-| 2 | sync per liga (7 job) | tiap jam, menit bergeser (0, 8, 16, …) | `action=sync&league=<slug>&max=10` | baris baru di `odds_history` |
+| 2 | sync per liga (7 job) | tiap jam, menit bergeser (0, 8, 16, …) | `action=sync&league=<slug>&max=10` | baris baru di `odds_history`. Urutan ambil diprioritaskan: kick-off ≤24 jam > belum pernah ter-cover > refresh (TTL refresh 2 jam, di bawah umur verifikasi analisis 3 jam — diselaraskan 8 Des 2026). Cakupan dinilai panel dari fixture ≤24 jam tanpa prediksi (bukti `coverage`) |
 | 3 | **analyze** | tiap 6 jam (keputusan pemilik 17 Nov 2026) | `action=analyze` (bawaan 10 fixture/putaran, anggaran bawaan 20 detik agar respons tiba sebelum timeout ±30 detik cron-job.org; antrean dari kick-off terdekat) | respons `analysed > 0` saat ada fixture berharga; baris baru di `ai_predictions` + `prediction_selections` |
 | 4 | closing | tiap 5 mnt (per-jam pun cukup sejak backfill 48 jam, 23 Nov) | `action=closing` | `odds_close` terisi pada ledger (T-10 mnt atau backfill pra-kick-off) |
 | 5 | results | tiap jam | `action=results` | skor akhir terisi di `fixtures` |
