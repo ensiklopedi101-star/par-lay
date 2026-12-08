@@ -367,12 +367,32 @@ async function handleCron(req: any, res: any) {
     const budgetMs = Number.isFinite(rawBudget) && rawBudget >= 10_000
       ? Math.min(Math.trunc(rawBudget), 50_000)
       : 20_000;
+    const analyzeStartedAt = new Date();
     runAutoAnalysis({ limit, budgetMs })
-      .then((summary) => {
+      .then(async (summary) => {
+        /* Jejak permanen run analyze (audit 8 Des 2026): ringkasan
+         * sebelumnya hanya hidup di respons cron-job.org, sehingga
+         * hari tanpa prediksi tidak bisa dibedakan dari job mati. */
+        const { recordJobRun, analyzeRunStatus } = await import("../services/job-runs");
+        await recordJobRun({
+          job: "analyze",
+          source: "cron",
+          status: analyzeRunStatus(summary as unknown as Record<string, unknown>),
+          summary: summary as unknown as Record<string, unknown>,
+          startedAt: analyzeStartedAt,
+        });
         res.json({ message: "Analisis otomatis selesai", ...summary });
       })
-      .catch((err) => {
+      .catch(async (err) => {
         logger.error({ err }, "Cron-triggered auto analysis gagal");
+        const { recordJobRun } = await import("../services/job-runs");
+        await recordJobRun({
+          job: "analyze",
+          source: "cron",
+          status: "failed",
+          error: err instanceof Error ? err.message : String(err),
+          startedAt: analyzeStartedAt,
+        });
         res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
       });
     return;
@@ -542,7 +562,19 @@ async function handleCron(req: any, res: any) {
       );
       if (analyzeBudget >= DAILY_ANALYZE_MIN_MS) {
         steps.push(
-          await step("analyze", () => runAutoAnalysis({ limit: 3, budgetMs: analyzeBudget })),
+          await step("analyze", async () => {
+            const analyzeStartedAt = new Date();
+            const summary = await runAutoAnalysis({ limit: 3, budgetMs: analyzeBudget });
+            const { recordJobRun, analyzeRunStatus } = await import("../services/job-runs");
+            await recordJobRun({
+              job: "analyze",
+              source: "cron:daily",
+              status: analyzeRunStatus(summary as unknown as Record<string, unknown>),
+              summary: summary as unknown as Record<string, unknown>,
+              startedAt: analyzeStartedAt,
+            });
+            return summary;
+          }),
         );
       } else {
         steps.push(skippedStep("analyze", "sisa anggaran waktu < 3 detik"));

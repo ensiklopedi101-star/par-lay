@@ -21,6 +21,21 @@ export interface TelegramNotifyResult {
   reason: string;
   legs?: number;
   combinedOdds?: number;
+  deliveryStatus?: string;
+  recorded?: string[];
+}
+
+/**
+ * Status pengiriman yang disimpan bersama snapshot tiket. Pencatatan
+ * tiket TIDAK lagi menempel pada keberhasilan kirim (audit 8 Des 2026):
+ * tiket selalu tercatat saat tersusun, dan status ini yang menentukan
+ * apakah ia terhitung resmi di laporan live ('sent'/'manual' ya;
+ * 'send_failed'/'not_configured' tercatat tapi dikeluarkan & dihitung
+ * terbuka) — sebelumnya tiket gagal-kirim hilang tanpa jejak.
+ */
+export function deliveryStatusForSend(sent: boolean, configured: boolean): string {
+  if (sent) return "sent";
+  return configured ? "send_failed" : "not_configured";
 }
 
 /** Susun tiket yang sama persis dengan yang tampil di panel Komposisi. */
@@ -76,28 +91,58 @@ export async function sendTelegramMessage(text: string): Promise<TelegramNotifyR
 }
 
 export async function notifyParlayViaTelegram(): Promise<TelegramNotifyResult> {
+  const startedAt = new Date();
+  const { recordJobRun } = await import("./job-runs");
   const variants = await buildLiveMarketFirstTicket();
   if (!variants) {
-    return { sent: false, reason: "Tidak ada tiket pasar-dulu yang bisa disusun dari ledger saat ini." };
+    const reason = "Tidak ada tiket pasar-dulu yang bisa disusun dari ledger saat ini.";
+    await recordJobRun({
+      job: "notify-parlay",
+      source: "telegram-notify",
+      status: "no_ticket",
+      summary: { reason },
+      startedAt,
+    });
+    return { sent: false, reason, deliveryStatus: "no_ticket" };
   }
   for (const ticket of [variants.utama, variants.booster, variants.jackpot]) {
     if (ticket) await enrichTicketWithPriceHunt(ticket);
   }
+  const configured = Boolean(process.env["TELEGRAM_BOT_TOKEN"] && process.env["TELEGRAM_CHAT_ID"]);
   const result = await sendTelegramMessage(formatVariantsMessage(variants));
-  /* Tiket yang terkirim ke pemilik sistem adalah tiket resmi hari
-   * itu — catat sebagai snapshot agar outcome-nya (menang/kalah)
-   * bisa dilihat kemudian di menu Tiket Hari Ini → Riwayat.
-   * Pencatatan tidak boleh menggagalkan notifikasi yang sudah
-   * terkirim; kegagalannya hanya dicatat di log. */
-  if (result.sent) {
-    try {
-      const { recordVariantTickets } = await import("./ticket-recorder");
-      const recorded = await recordVariantTickets(variants);
-      logger.info({ recorded: recorded.recorded.map((r) => r.variant) }, "[TELEGRAM] Tiket terkirim tercatat sebagai snapshot");
-    } catch (recordError) {
-      logger.warn({ recordError }, "[TELEGRAM] Gagal mencatat tiket terkirim (notifikasi tetap terkirim)");
-    }
+  const deliveryStatus = deliveryStatusForSend(result.sent, configured);
+  /* Catat SELALU, apa pun hasil kirimnya: snapshot + status pengiriman.
+   * Laporan live hanya menghitung 'sent'/'manual' sebagai tiket resmi;
+   * yang gagal terkirim tetap tersimpan, ter-settle, dan dilaporkan
+   * terpisah — bukan hilang. Pencatatan tidak boleh menggagalkan
+   * notifikasi; kegagalannya dicatat di log + jejak run. */
+  let recordedVariants: string[] = [];
+  let recordError: string | null = null;
+  try {
+    const { recordVariantTickets } = await import("./ticket-recorder");
+    const recorded = await recordVariantTickets(variants, {
+      deliveryStatus,
+      deliveryReason: result.reason.slice(0, 300),
+    });
+    recordedVariants = recorded.recorded.map((r) => r.variant);
+    logger.info({ recorded: recordedVariants, deliveryStatus }, "[TELEGRAM] Tiket tercatat sebagai snapshot");
+  } catch (err) {
+    recordError = err instanceof Error ? err.message : String(err);
+    logger.warn({ recordError }, "[TELEGRAM] Gagal mencatat tiket (notifikasi sudah diproses)");
   }
+  await recordJobRun({
+    job: "notify-parlay",
+    source: "telegram-notify",
+    status: result.sent ? "sent" : deliveryStatus,
+    summary: {
+      reason: result.reason,
+      deliveryStatus,
+      recorded: recordedVariants,
+      ...(recordError ? { recordError } : {}),
+    },
+    error: recordError,
+    startedAt,
+  });
   const main = variants.utama ?? variants.booster ?? variants.jackpot!;
-  return { ...result, legs: main.legs.length, combinedOdds: main.combinedOdds };
+  return { ...result, legs: main.legs.length, combinedOdds: main.combinedOdds, deliveryStatus, recorded: recordedVariants };
 }

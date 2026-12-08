@@ -57,6 +57,8 @@ export function ticketSignature(
 
 export interface RecordTicketsResult {
   recorded: Array<{ variant: string; parlayId: string; legs: number; combinedOdds: number }>;
+  /** Snapshot lama yang status kirimnya naik kelas (gagal → terkirim). */
+  upgraded: Array<{ variant: string; parlayId: string }>;
   skipped: Array<{ variant: string; reason: string }>;
 }
 
@@ -72,14 +74,21 @@ function startOfTodayIso(now: Date): string {
  */
 export async function recordVariantTickets(
   variants: ParlayVariants,
-  options: { supabase?: SupabaseLike; now?: Date } = {},
+  options: {
+    supabase?: SupabaseLike;
+    now?: Date;
+    /** Status pengiriman Telegram saat pencatatan (lihat telegram-notify). */
+    deliveryStatus?: string;
+    deliveryReason?: string;
+  } = {},
 ): Promise<RecordTicketsResult> {
   const supabase = options.supabase ?? defaultSupabase;
   const now = options.now ?? new Date();
-  const result: RecordTicketsResult = { recorded: [], skipped: [] };
+  const result: RecordTicketsResult = { recorded: [], upgraded: [], skipped: [] };
   if (!supabase) {
     return {
       recorded: [],
+      upgraded: [],
       skipped: Object.keys(RECORDER_GENERATED_BY).map((variant) => ({
         variant,
         reason: "Supabase tidak terkonfigurasi",
@@ -91,10 +100,11 @@ export async function recordVariantTickets(
   const generatedByValues = Object.values(RECORDER_GENERATED_BY);
   const { data: todaysParlays } = await supabase
     .from("parlays")
-    .select("id, generated_by")
+    .select("id, generated_by, delivery_status")
     .in("generated_by", generatedByValues)
     .gte("created_at", startOfTodayIso(now));
   const existingSignatures = new Set<string>();
+  const existingBySignature = new Map<string, { parlayId: string; deliveryStatus: string | null }>();
   if (todaysParlays && todaysParlays.length > 0) {
     const ids = (todaysParlays as Array<{ id: string }>).map((p) => p.id);
     const { data: todaysLegs } = await supabase
@@ -127,9 +137,17 @@ export async function recordVariantTickets(
       list.push({ fixtureId: Number(leg.fixture_id), marketKey });
       legsByParlay.set(String(leg.parlay_id), list);
     }
+    const deliveryByParlay = new Map<string, string | null>();
+    for (const p of todaysParlays as Array<{ id: string; delivery_status?: string | null }>) {
+      deliveryByParlay.set(String(p.id), p.delivery_status ?? null);
+    }
     for (const [parlayId, variant] of variantByParlay) {
       const legs = legsByParlay.get(parlayId);
-      if (legs && legs.length > 0) existingSignatures.add(ticketSignature(variant, legs));
+      if (legs && legs.length > 0) {
+        const signature = ticketSignature(variant, legs);
+        existingSignatures.add(signature);
+        existingBySignature.set(signature, { parlayId, deliveryStatus: deliveryByParlay.get(parlayId) ?? null });
+      }
     }
   }
 
@@ -143,6 +161,22 @@ export async function recordVariantTickets(
     }
     const signature = ticketSignature(variant, ticket.legs);
     if (existingSignatures.has(signature)) {
+      /* Tiket yang sama sudah tercatat — tetapi bila pencatatan paginya
+       * gagal terkirim dan putaran ini TERKIRIM, naikkan status snapshot
+       * lama menjadi 'sent'. Tanpa ini, tiket yang akhirnya diterima
+       * pemilik selamanya terhitung "tidak terkirim" di laporan. */
+      const existing = existingBySignature.get(signature);
+      if (existing && options.deliveryStatus === "sent" && existing.deliveryStatus !== "sent") {
+        const { error: upgradeError } = await supabase
+          .from("parlays")
+          .update({ delivery_status: "sent", delivery_reason: options.deliveryReason ?? null })
+          .eq("id", existing.parlayId);
+        if (!upgradeError) {
+          result.upgraded.push({ variant, parlayId: existing.parlayId });
+          continue;
+        }
+        logger.warn({ upgradeError, variant }, "[TICKET-RECORDER] Gagal menaikkan status kirim snapshot");
+      }
       result.skipped.push({ variant, reason: "Isi tiket sama persis dengan yang sudah tercatat hari ini" });
       continue;
     }
@@ -157,6 +191,8 @@ export async function recordVariantTickets(
         expected_value: ticket.evVsBook,
         avg_confidence: null,
         status: "active",
+        delivery_status: options.deliveryStatus ?? "manual",
+        delivery_reason: options.deliveryReason ?? null,
         generated_by: RECORDER_GENERATED_BY[variant],
         leagues_count: new Set(ticket.legs.map((leg) => leg.league).filter(Boolean)).size,
         countries_count: new Set(ticket.legs.map((leg) => leg.league).filter(Boolean)).size,

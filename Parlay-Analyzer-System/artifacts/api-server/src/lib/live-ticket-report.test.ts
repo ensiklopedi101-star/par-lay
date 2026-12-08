@@ -94,6 +94,30 @@ test("tiket yang dicatat setelah kick-off leg-nya dibuang dari statistik dan dil
   assert.match(report.verdict, /look-ahead/);
 });
 
+test("tiket tidak terkirim (send_failed/not_configured) dikeluarkan dari statistik dan dilaporkan terbuka", () => {
+  const sent = ticket("s1", "Tiket Utama — 8/12/2026", "won", 0.14);
+  (sent as LiveTicketRow).delivery_status = "sent";
+  const failed = ticket("f1", "Tiket Utama — 8/12/2026", "lost", 0.14);
+  (failed as LiveTicketRow).delivery_status = "send_failed";
+  const unconfigured = ticket("u9", "Tiket Booster — 8/12/2026", "lost", 0.15);
+  (unconfigured as LiveTicketRow).delivery_status = "not_configured";
+  const legacyNoStatus = ticket("n1", "Tiket Jackpot — 1/12/2026", "lost", 0.03);
+  const legs: LiveTicketLegRow[] = [
+    { parlay_id: "s1", odds: 5.0, result: "WIN", fixtureId: 21, marketLabel: "Over 2.5 Gol" },
+    { parlay_id: "f1", odds: 5.0, result: "LOSS", fixtureId: 22, marketLabel: "Over 2.5 Gol" },
+    { parlay_id: "u9", odds: 5.0, result: "LOSS", fixtureId: 23, marketLabel: "Over 2.5 Gol" },
+    { parlay_id: "n1", odds: 20.0, result: "LOSS", fixtureId: 24, marketLabel: "Over 2.5 Gol" },
+  ];
+  const report = buildLiveTicketReport([sent, failed, unconfigured, legacyNoStatus], legs, { settled: 0, withClose: 0 });
+  assert.equal(report.generatedFrom.undeliveredTickets, 2);
+  const utama = report.variants.find((v) => v.variant === "Utama")!;
+  assert.equal(utama.recorded, 1, "hanya tiket terkirim yang resmi");
+  assert.equal(utama.won, 1);
+  const jackpot = report.variants.find((v) => v.variant === "Jackpot")!;
+  assert.equal(jackpot.recorded, 1, "baris warisan tanpa status tetap terhitung");
+  assert.match(report.verdict, /tidak terkirim ke Telegram/);
+});
+
 test("tiket legacy dihitung terpisah dan tidak mengotori varian", () => {
   const tickets: LiveTicketRow[] = [
     ticket("l1", "AI Batch Parlay — 17/11/2026", "lost", 0.38),

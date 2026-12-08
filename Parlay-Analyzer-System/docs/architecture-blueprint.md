@@ -39,12 +39,12 @@ terstruktur. Setiap keputusan penting bisa direproduksi dari data.
 
 | # | Prinsip | Wujud konkret di kode |
 |---|---------|----------------------|
-| P1 | Pasar adalah hakim probabilitas | De-vig odds → `p_market_fair`; model statistik (λ Poisson) maksimal bobot 0,30 dalam blend (`lib/quant/blend.ts`, `devig.ts`) |
+| P1 | Pasar adalah hakim probabilitas | De-vig odds → `p_market_fair`; bobot model statistik (λ Poisson) dalam blend adalah **0** sejak PR #80 (model hanya bayangan `p_model_only`); menaikkannya lagi wajib lolos gerbang adopsi Fase C di PR tersendiri (`lib/quant/blend.ts`, `devig.ts`) |
 | P2 | LLM tidak menghitung | Persona V6 (`lib/quant/llm-contract.ts`): Gemini menilai satu laga, mengusulkan pengali λ 0,88–1,12 berbukti; EV/stake/probabilitas final selalu dihitung kode |
 | P3 | Satu penyusun tiket | `buildParlayVariants` (`lib/quant/market-first.ts`) untuk dashboard & Telegram. Penyusun lama (komposer EV, batch parlay) sudah dipensiunkan/dimatikan |
 | P4 | Satu bandar eksekusi | M88 (proksi Saba) diutamakan per keluarga market; keluarga yang hilang di M88 dipinjam utuh dari 1xbet dan **wajib** berlabel `acuan` (`lib/quant/adapter.ts`) |
 | P5 | Tidak ada angka tanpa asal | Setiap leg membawa bookmaker, `p_market`, `p_model`, EV konservatif, label karakter statistik; tiket menampilkan probabilitas gabungan & EV jujur |
-| P6 | Gagal itu terlihat | Analisis yang ditolak menyebut alasan (odds basi, statistik kosong); scan melaporkan `failures[]`; NO BET analitis ≠ gagal teknis |
+| P6 | Gagal itu terlihat | Analisis yang ditolak menyebut alasan (odds basi, statistik kosong); scan melaporkan `failures[]`; NO BET analitis ≠ gagal teknis. Run analyze & notify menulis jejak permanen ke `automation_job_runs`; tiket selalu tercatat dengan `delivery_status` (terkirim/gagal/belum terkonfigurasi) dan yang tidak terkirim dikeluarkan dari statistik live secara terbuka (audit alur 8 Des 2026) |
 | P7 | Rekomendasi = catatan | Tiket yang terkirim/tercatat adalah snapshot tak bisa diubah (`ticket-recorder.ts`); perubahan susunan = catatan baru |
 | P8 | Penjadwalan eksternal eksplisit | cron-job.org adalah pemicu produksi (`CRON_JOBS.md`); Vercel Cron hanya jaring pengaman harian; scheduler internal opt-in (`SCHEDULER_ENABLED`) |
 

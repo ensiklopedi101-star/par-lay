@@ -78437,6 +78437,45 @@ var init_price_hunt_live = __esm({
   }
 });
 
+// src/services/job-runs.ts
+var job_runs_exports = {};
+__export(job_runs_exports, {
+  analyzeRunStatus: () => analyzeRunStatus,
+  recordJobRun: () => recordJobRun
+});
+async function recordJobRun(record2, client) {
+  const supabase2 = client ?? supabase;
+  if (!supabase2) return false;
+  try {
+    const { error } = await supabase2.from("automation_job_runs").insert({
+      job: record2.job,
+      source: record2.source ?? null,
+      status: record2.status,
+      summary: record2.summary ?? {},
+      error: record2.error ?? null,
+      started_at: record2.startedAt?.toISOString() ?? null,
+      finished_at: (record2.finishedAt ?? /* @__PURE__ */ new Date()).toISOString()
+    });
+    if (error) throw error;
+    return true;
+  } catch (err) {
+    logger.warn({ err, job: record2.job }, "[JOB-RUNS] Gagal menulis jejak run (pekerjaan utama tidak terpengaruh)");
+    return false;
+  }
+}
+function analyzeRunStatus(summary) {
+  if (!summary) return "failed";
+  const analysed = Number(summary["analysed"] ?? summary["analyzed"] ?? 0);
+  return analysed > 0 ? "completed" : "empty";
+}
+var init_job_runs = __esm({
+  "src/services/job-runs.ts"() {
+    "use strict";
+    init_supabase_client();
+    init_logger();
+  }
+});
+
 // src/services/ticket-recorder.ts
 var ticket_recorder_exports = {};
 __export(ticket_recorder_exports, {
@@ -78456,10 +78495,11 @@ function startOfTodayIso(now) {
 async function recordVariantTickets(variants, options = {}) {
   const supabase2 = options.supabase ?? supabase;
   const now = options.now ?? /* @__PURE__ */ new Date();
-  const result2 = { recorded: [], skipped: [] };
+  const result2 = { recorded: [], upgraded: [], skipped: [] };
   if (!supabase2) {
     return {
       recorded: [],
+      upgraded: [],
       skipped: Object.keys(RECORDER_GENERATED_BY).map((variant) => ({
         variant,
         reason: "Supabase tidak terkonfigurasi"
@@ -78467,8 +78507,9 @@ async function recordVariantTickets(variants, options = {}) {
     };
   }
   const generatedByValues = Object.values(RECORDER_GENERATED_BY);
-  const { data: todaysParlays } = await supabase2.from("parlays").select("id, generated_by").in("generated_by", generatedByValues).gte("created_at", startOfTodayIso(now));
+  const { data: todaysParlays } = await supabase2.from("parlays").select("id, generated_by, delivery_status").in("generated_by", generatedByValues).gte("created_at", startOfTodayIso(now));
   const existingSignatures = /* @__PURE__ */ new Set();
+  const existingBySignature = /* @__PURE__ */ new Map();
   if (todaysParlays && todaysParlays.length > 0) {
     const ids = todaysParlays.map((p) => p.id);
     const { data: todaysLegs } = await supabase2.from("parlay_legs").select("parlay_id, fixture_id, market, selection").in("parlay_id", ids);
@@ -78489,9 +78530,17 @@ async function recordVariantTickets(variants, options = {}) {
       list.push({ fixtureId: Number(leg.fixture_id), marketKey: marketKey2 });
       legsByParlay.set(String(leg.parlay_id), list);
     }
+    const deliveryByParlay = /* @__PURE__ */ new Map();
+    for (const p of todaysParlays) {
+      deliveryByParlay.set(String(p.id), p.delivery_status ?? null);
+    }
     for (const [parlayId, variant] of variantByParlay) {
       const legs = legsByParlay.get(parlayId);
-      if (legs && legs.length > 0) existingSignatures.add(ticketSignature(variant, legs));
+      if (legs && legs.length > 0) {
+        const signature = ticketSignature(variant, legs);
+        existingSignatures.add(signature);
+        existingBySignature.set(signature, { parlayId, deliveryStatus: deliveryByParlay.get(parlayId) ?? null });
+      }
     }
   }
   const dateLabel = now.toLocaleDateString("id-ID", { day: "numeric", month: "numeric", year: "numeric" });
@@ -78503,6 +78552,15 @@ async function recordVariantTickets(variants, options = {}) {
     }
     const signature = ticketSignature(variant, ticket.legs);
     if (existingSignatures.has(signature)) {
+      const existing = existingBySignature.get(signature);
+      if (existing && options.deliveryStatus === "sent" && existing.deliveryStatus !== "sent") {
+        const { error: upgradeError } = await supabase2.from("parlays").update({ delivery_status: "sent", delivery_reason: options.deliveryReason ?? null }).eq("id", existing.parlayId);
+        if (!upgradeError) {
+          result2.upgraded.push({ variant, parlayId: existing.parlayId });
+          continue;
+        }
+        logger.warn({ upgradeError, variant }, "[TICKET-RECORDER] Gagal menaikkan status kirim snapshot");
+      }
       result2.skipped.push({ variant, reason: "Isi tiket sama persis dengan yang sudah tercatat hari ini" });
       continue;
     }
@@ -78514,6 +78572,8 @@ async function recordVariantTickets(variants, options = {}) {
       expected_value: ticket.evVsBook,
       avg_confidence: null,
       status: "active",
+      delivery_status: options.deliveryStatus ?? "manual",
+      delivery_reason: options.deliveryReason ?? null,
       generated_by: RECORDER_GENERATED_BY[variant],
       leagues_count: new Set(ticket.legs.map((leg) => leg.league).filter(Boolean)).size,
       countries_count: new Set(ticket.legs.map((leg) => leg.league).filter(Boolean)).size,
@@ -78579,9 +78639,14 @@ var init_ticket_recorder = __esm({
 var telegram_notify_exports = {};
 __export(telegram_notify_exports, {
   buildLiveMarketFirstTicket: () => buildLiveMarketFirstTicket,
+  deliveryStatusForSend: () => deliveryStatusForSend,
   notifyParlayViaTelegram: () => notifyParlayViaTelegram,
   sendTelegramMessage: () => sendTelegramMessage
 });
+function deliveryStatusForSend(sent, configured) {
+  if (sent) return "sent";
+  return configured ? "send_failed" : "not_configured";
+}
 async function buildLiveMarketFirstTicket() {
   if (!supabase) return null;
   let selectionRows;
@@ -78628,25 +78693,55 @@ async function sendTelegramMessage(text) {
   }
 }
 async function notifyParlayViaTelegram() {
+  const startedAt = /* @__PURE__ */ new Date();
+  const { recordJobRun: recordJobRun2 } = await Promise.resolve().then(() => (init_job_runs(), job_runs_exports));
   const variants = await buildLiveMarketFirstTicket();
   if (!variants) {
-    return { sent: false, reason: "Tidak ada tiket pasar-dulu yang bisa disusun dari ledger saat ini." };
+    const reason = "Tidak ada tiket pasar-dulu yang bisa disusun dari ledger saat ini.";
+    await recordJobRun2({
+      job: "notify-parlay",
+      source: "telegram-notify",
+      status: "no_ticket",
+      summary: { reason },
+      startedAt
+    });
+    return { sent: false, reason, deliveryStatus: "no_ticket" };
   }
   for (const ticket of [variants.utama, variants.booster, variants.jackpot]) {
     if (ticket) await enrichTicketWithPriceHunt(ticket);
   }
+  const configured = Boolean(process.env["TELEGRAM_BOT_TOKEN"] && process.env["TELEGRAM_CHAT_ID"]);
   const result2 = await sendTelegramMessage(formatVariantsMessage(variants));
-  if (result2.sent) {
-    try {
-      const { recordVariantTickets: recordVariantTickets2 } = await Promise.resolve().then(() => (init_ticket_recorder(), ticket_recorder_exports));
-      const recorded = await recordVariantTickets2(variants);
-      logger.info({ recorded: recorded.recorded.map((r) => r.variant) }, "[TELEGRAM] Tiket terkirim tercatat sebagai snapshot");
-    } catch (recordError) {
-      logger.warn({ recordError }, "[TELEGRAM] Gagal mencatat tiket terkirim (notifikasi tetap terkirim)");
-    }
+  const deliveryStatus = deliveryStatusForSend(result2.sent, configured);
+  let recordedVariants = [];
+  let recordError = null;
+  try {
+    const { recordVariantTickets: recordVariantTickets2 } = await Promise.resolve().then(() => (init_ticket_recorder(), ticket_recorder_exports));
+    const recorded = await recordVariantTickets2(variants, {
+      deliveryStatus,
+      deliveryReason: result2.reason.slice(0, 300)
+    });
+    recordedVariants = recorded.recorded.map((r) => r.variant);
+    logger.info({ recorded: recordedVariants, deliveryStatus }, "[TELEGRAM] Tiket tercatat sebagai snapshot");
+  } catch (err) {
+    recordError = err instanceof Error ? err.message : String(err);
+    logger.warn({ recordError }, "[TELEGRAM] Gagal mencatat tiket (notifikasi sudah diproses)");
   }
+  await recordJobRun2({
+    job: "notify-parlay",
+    source: "telegram-notify",
+    status: result2.sent ? "sent" : deliveryStatus,
+    summary: {
+      reason: result2.reason,
+      deliveryStatus,
+      recorded: recordedVariants,
+      ...recordError ? { recordError } : {}
+    },
+    error: recordError,
+    startedAt
+  });
   const main = variants.utama ?? variants.booster ?? variants.jackpot;
-  return { ...result2, legs: main.legs.length, combinedOdds: main.combinedOdds };
+  return { ...result2, legs: main.legs.length, combinedOdds: main.combinedOdds, deliveryStatus, recorded: recordedVariants };
 }
 var init_telegram_notify = __esm({
   "src/services/telegram-notify.ts"() {
@@ -89186,10 +89281,27 @@ async function handleCron(req, res) {
     const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(Math.trunc(rawLimit), 20) : 10;
     const rawBudget = Number(req.query["budgetMs"]);
     const budgetMs = Number.isFinite(rawBudget) && rawBudget >= 1e4 ? Math.min(Math.trunc(rawBudget), 5e4) : 2e4;
-    runAutoAnalysis({ limit, budgetMs }).then((summary) => {
+    const analyzeStartedAt = /* @__PURE__ */ new Date();
+    runAutoAnalysis({ limit, budgetMs }).then(async (summary) => {
+      const { recordJobRun: recordJobRun2, analyzeRunStatus: analyzeRunStatus2 } = await Promise.resolve().then(() => (init_job_runs(), job_runs_exports));
+      await recordJobRun2({
+        job: "analyze",
+        source: "cron",
+        status: analyzeRunStatus2(summary),
+        summary,
+        startedAt: analyzeStartedAt
+      });
       res.json({ message: "Analisis otomatis selesai", ...summary });
-    }).catch((err) => {
+    }).catch(async (err) => {
       logger.error({ err }, "Cron-triggered auto analysis gagal");
+      const { recordJobRun: recordJobRun2 } = await Promise.resolve().then(() => (init_job_runs(), job_runs_exports));
+      await recordJobRun2({
+        job: "analyze",
+        source: "cron",
+        status: "failed",
+        error: err instanceof Error ? err.message : String(err),
+        startedAt: analyzeStartedAt
+      });
       res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
     });
     return;
@@ -89286,7 +89398,19 @@ async function handleCron(req, res) {
       );
       if (analyzeBudget >= DAILY_ANALYZE_MIN_MS) {
         steps.push(
-          await step("analyze", () => runAutoAnalysis({ limit: 3, budgetMs: analyzeBudget }))
+          await step("analyze", async () => {
+            const analyzeStartedAt = /* @__PURE__ */ new Date();
+            const summary = await runAutoAnalysis({ limit: 3, budgetMs: analyzeBudget });
+            const { recordJobRun: recordJobRun2, analyzeRunStatus: analyzeRunStatus2 } = await Promise.resolve().then(() => (init_job_runs(), job_runs_exports));
+            await recordJobRun2({
+              job: "analyze",
+              source: "cron:daily",
+              status: analyzeRunStatus2(summary),
+              summary,
+              startedAt: analyzeStartedAt
+            });
+            return summary;
+          })
         );
       } else {
         steps.push(skippedStep("analyze", "sisa anggaran waktu < 3 detik"));
@@ -91728,12 +91852,18 @@ function selectLiveReportTickets(tickets, legs) {
   let legacyTickets = 0;
   let lateRecordedTickets = 0;
   let duplicateTickets = 0;
+  let undeliveredTickets = 0;
   const seenSignatures = /* @__PURE__ */ new Set();
   const chronological = tickets.slice().sort((a, b) => String(a.created_at ?? "").localeCompare(String(b.created_at ?? "")));
   for (const ticket of chronological) {
     const variant = variantOfTicketName(ticket.parlay_name);
     if (!variant) {
       legacyTickets += 1;
+      continue;
+    }
+    const delivery = (ticket.delivery_status ?? "").toLowerCase();
+    if (delivery === "send_failed" || delivery === "not_configured") {
+      undeliveredTickets += 1;
       continue;
     }
     if (isLateRecorded(ticket)) {
@@ -91752,7 +91882,7 @@ function selectLiveReportTickets(tickets, legs) {
     if (list) list.push(ticket);
     else byVariant.set(variant, [ticket]);
   }
-  return { byVariant, legsByTicket, legacyTickets, lateRecordedTickets, duplicateTickets };
+  return { byVariant, legsByTicket, legacyTickets, lateRecordedTickets, duplicateTickets, undeliveredTickets };
 }
 
 // src/lib/ticket-counterfactual.ts
