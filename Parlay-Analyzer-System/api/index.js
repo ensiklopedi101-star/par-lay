@@ -78649,7 +78649,19 @@ function teamKeyOf(row) {
 function buildSnapshotRows(rows, now, source) {
   const weekKey2 = isoWeekKey(now);
   const snapshotAt = now.toISOString();
-  return rows.map((row) => {
+  const deduped = /* @__PURE__ */ new Map();
+  for (const row of rows) {
+    const key = `${row.league_slug}|${row.season}|${teamKeyOf(row)}`;
+    const prev = deduped.get(key);
+    if (!prev) {
+      deduped.set(key, row);
+      continue;
+    }
+    const prevAt = typeof prev["updated_at"] === "string" ? prev["updated_at"] : "";
+    const nextAt = typeof row["updated_at"] === "string" ? row["updated_at"] : "";
+    if (nextAt > prevAt) deduped.set(key, row);
+  }
+  return [...deduped.values()].map((row) => {
     const snapshot = {
       league_slug: row.league_slug,
       season: row.season,
@@ -78713,7 +78725,7 @@ __export(team_stats_snapshots_exports, {
 });
 async function readAllCurrentStats(supabase2) {
   const rows = [];
-  const columns = `league_slug, season, team_name, team_key, ${STATS_BLOCK_COLUMNS.join(", ")}`;
+  const columns = `league_slug, season, team_name, team_key, updated_at, ${STATS_BLOCK_COLUMNS.join(", ")}`;
   for (let from = 0; ; from += PAGE) {
     const { data, error } = await supabase2.from("team_season_stats").select(columns).order("league_slug", { ascending: true }).range(from, from + PAGE - 1);
     if (error) throw new Error(`Gagal membaca team_season_stats: ${error.message}`);
