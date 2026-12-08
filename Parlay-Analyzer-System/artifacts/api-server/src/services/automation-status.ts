@@ -418,6 +418,32 @@ export async function buildAutomationStatus(input: {
         note: "Termasuk analisis manual dari pemindaian — bukti tugasnya bekerja, bukan bukti jadwalnya.",
       });
 
+      const lastRevalidated = await lastOf("ai_predictions", "last_revalidated_at", (q) => q.not("last_revalidated_at", "is", null));
+      const revalHours = hoursSince(lastRevalidated);
+      jobEvidence.push({
+        action: "revalidate",
+        artifact: "prediksi aktif terakhir direvalidasi",
+        lastArtifactAt: lastRevalidated,
+        hoursSince: revalHours,
+        state: lastRevalidated == null ? "missing" : (revalHours ?? 999) <= 26 ? "proven" : "stale",
+        note: lastRevalidated == null
+          ? "Belum pernah ada prediksi yang direvalidasi."
+          : "Revalidasi menumpang job analyze (4×/hari) + langkah action=daily; dinilai dari last_revalidated_at, bukan deklarasi jadwal.",
+      });
+
+      const lastNotifyRun = await lastOf("automation_job_runs", "created_at", (q) => q.eq("job", "notify-parlay"));
+      const notifyHours = hoursSince(lastNotifyRun);
+      jobEvidence.push({
+        action: "notify-parlay",
+        artifact: "run notify-parlay terakhir (automation_job_runs)",
+        lastArtifactAt: lastNotifyRun,
+        hoursSince: notifyHours,
+        state: lastNotifyRun == null ? "missing" : (notifyHours ?? 999) <= 26 ? "proven" : "stale",
+        note: lastNotifyRun == null
+          ? "Belum ada jejak run notify — pengiriman Telegram tidak bisa dibuktikan dari database."
+          : "Setiap run notify (terkirim, gagal, atau tanpa tiket) menulis jejak di automation_job_runs sejak 8 Des 2026.",
+      });
+
       jobEvidence.push({
         action: "results",
         artifact: "fixture lewat tanpa skor akhir",

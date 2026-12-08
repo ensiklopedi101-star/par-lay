@@ -2,8 +2,6 @@ import { Router, type IRouter } from "express";
 import { fetchAndSaveAllLeagues, fetchAndSaveLeagueOdds, DEFAULT_LEAGUES, getConfiguredScanDays, getConfiguredBookmakers } from "../services/odds-fetcher";
 import { logger } from "../lib/logger";
 import { runRevalidation } from "../services/revalidation";
-import { runBaselineBackfill } from "../services/baseline-backfill";
-import { runRevalidationAndTriggeredReanalysis } from "../services/reanalysis";
 import { runClosingOddsCapture, runOutcomeSettlement } from "../services/closing-odds-capture";
 import { refreshElapsedFixtureResults } from "../services/fixture-results";
 import { runAutoAnalysis } from "../services/auto-analysis";
@@ -66,8 +64,9 @@ function isAuthorized(req: any): boolean {
  *   Vercel Hobby karena hanya tersedia dua slot cron.
  * GET /api/cron?token=<CRON_SECRET>&action=keep-alive  -> lightweight ping, no odds API calls
  * GET /api/cron?token=<CRON_SECRET>&action=sync        -> trigger full odds sync
- * GET /api/cron?token=<CRON_SECRET>&action=revalidate  -> refresh active pre-kickoff prediction tags
- * GET /api/cron?token=<CRON_SECRET>&action=reanalyze  -> backfill + revalidate + trigger bounded AI revisions
+ * GET /api/cron?token=<CRON_SECRET>&action=revalidate  -> refresh active pre-kickoff prediction tags (DITUNGGU; juga menumpang action=analyze dan action=daily)
+ * GET /api/cron?token=<CRON_SECRET>&action=reanalyze  -> DIPENSIUNKAN (410; pakai POST /sync/reanalyze admin)
+ * GET /api/cron?token=<CRON_SECRET>&action=backfill   -> DIPENSIUNKAN (410; pakai POST /sync/backfill-baseline admin)
  * GET /api/cron?token=<CRON_SECRET>&action=learning   -> siklus pembelajaran
  *   otonom harian (klasifikasi sebab menang/kalah -> proposal kebijakan ->
  *   backtest gerbang statistik -> promosi). Idempoten per hari.
@@ -184,24 +183,51 @@ async function handleCron(req: any, res: any) {
   }
 
   if (action === "revalidate") {
-    res.json({
-      message: "Prediction revalidation started in background",
-      timestamp: new Date().toISOString(),
-    });
-    runRevalidation().catch((err) =>
-      logger.error({ err }, "Cron-triggered prediction revalidation failed"),
-    );
+    /* DITUNGGU, bukan fire-and-forget (audit 8 Des 2026): versi lama
+     * menjawab "started in background" lalu bekerja setelah respons —
+     * di serverless instance dibekukan dan pekerjaannya hilang, yang
+     * terbukti dari `last_revalidated_at` produksi yang berhenti di
+     * 24 Okt 2026. Revalidasi murni baca/tulis DB (tanpa LLM), jadi
+     * menunggu aman; hasilnya juga ditulis ke automation_job_runs. */
+    const revalidateStartedAt = new Date();
+    try {
+      const summary = await runRevalidation();
+      const { recordJobRun } = await import("../services/job-runs");
+      await recordJobRun({
+        job: "revalidate",
+        source: "cron",
+        status: "completed",
+        summary: summary as unknown as Record<string, unknown>,
+        startedAt: revalidateStartedAt,
+      });
+      res.json({ message: "Revalidasi prediksi selesai", ...summary, timestamp: new Date().toISOString() });
+    } catch (err) {
+      logger.error({ err }, "Cron-triggered prediction revalidation failed");
+      const { recordJobRun } = await import("../services/job-runs");
+      await recordJobRun({
+        job: "revalidate",
+        source: "cron",
+        status: "failed",
+        error: err instanceof Error ? err.message : String(err),
+        startedAt: revalidateStartedAt,
+      });
+      res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+    }
     return;
   }
 
-  if (action === "backfill") {
-    res.json({
-      message: "Baseline odds backfill started in background",
+  if (action === "backfill" || action === "reanalyze") {
+    /* DIPENSIUNKAN (audit 8 Des 2026): kedua aksi ini fire-and-forget —
+     * menjawab dulu, bekerja belakangan — dan di serverless pekerjaan
+     * setelah respons dibekukan, jadi keduanya tidak pernah bisa
+     * diandalkan dari cron. Padanan yang DITUNGGU dan aman tersedia
+     * untuk admin: POST /sync/backfill-baseline dan POST
+     * /sync/reanalyze. Menjawab 410 lebih jujur daripada 200 palsu. */
+    res.status(410).json({
+      error: `action=${action} dipensiunkan: fire-and-forget tidak berjalan di serverless.`,
+      useInstead: action === "backfill" ? "POST /sync/backfill-baseline (admin)" : "POST /sync/reanalyze (admin)",
       timestamp: new Date().toISOString(),
     });
-    runBaselineBackfill({ dryRun: false }).catch((err) =>
-      logger.error({ err }, "Cron-triggered baseline backfill failed"),
-    );
     return;
   }
 
@@ -381,7 +407,30 @@ async function handleCron(req: any, res: any) {
           summary: summary as unknown as Record<string, unknown>,
           startedAt: analyzeStartedAt,
         });
-        res.json({ message: "Analisis otomatis selesai", ...summary });
+        /* Revalidasi menumpang job analyze (audit 8 Des 2026): ia mati
+         * sejak 24 Okt 2026 karena tidak ada pemicu terjadwal yang
+         * menjalankannya. Ia murni DB (tanpa LLM) dan murah untuk
+         * prediksi aktif yang sedikit, jadi menjalankan di sini —
+         * setelah analisis, ditunggu — memberinya irama 4×/hari dari
+         * job cron-job.org yang SUDAH terdaftar, tanpa job baru.
+         * Kegagalannya tidak menggagalkan respons analyze. */
+        let revalidation: unknown = null;
+        try {
+          const revalidateStartedAt = new Date();
+          const revalSummary = await runRevalidation();
+          revalidation = revalSummary;
+          await recordJobRun({
+            job: "revalidate",
+            source: "cron:analyze",
+            status: "completed",
+            summary: revalSummary as unknown as Record<string, unknown>,
+            startedAt: revalidateStartedAt,
+          });
+        } catch (revalErr) {
+          logger.error({ err: revalErr }, "Revalidasi sesudah analyze gagal");
+          revalidation = { error: revalErr instanceof Error ? revalErr.message : String(revalErr) };
+        }
+        res.json({ message: "Analisis otomatis selesai", ...summary, revalidation });
       })
       .catch(async (err) => {
         logger.error({ err }, "Cron-triggered auto analysis gagal");
@@ -580,6 +629,23 @@ async function handleCron(req: any, res: any) {
         steps.push(skippedStep("analyze", "sisa anggaran waktu < 3 detik"));
       }
 
+      /* 2b. Revalidasi prediksi aktif — murni DB, murah, dan inilah
+       * jaring pengaman hariannya bila job analyze cron-job.org tidak
+       * jalan (di sanalah ia menumpang; lihat action=analyze). */
+      steps.push(await step("revalidate", async () => {
+        const revalidateStartedAt = new Date();
+        const summary = await runRevalidation();
+        const { recordJobRun } = await import("../services/job-runs");
+        await recordJobRun({
+          job: "revalidate",
+          source: "cron:daily",
+          status: "completed",
+          summary: summary as unknown as Record<string, unknown>,
+          startedAt: revalidateStartedAt,
+        });
+        return summary;
+      }));
+
       /* 3. Skor akhir — bahan mentah settlement. Dilewati bila waktu habis. */
       if (remainingMs(deadlineAt) > 10_000) {
         steps.push(await step("results", () => refreshElapsedFixtureResults({})));
@@ -612,16 +678,7 @@ async function handleCron(req: any, res: any) {
     return;
   }
 
-  if (action === "reanalyze") {
-    res.json({
-      message: "Triggered AI re-analysis started in background",
-      timestamp: new Date().toISOString(),
-    });
-    runBaselineBackfill({ dryRun: false })
-      .then(() => runRevalidationAndTriggeredReanalysis({ maxPerRun: 5 }))
-      .catch((err) => logger.error({ err }, "Cron-triggered AI re-analysis failed"));
-    return;
-  }
+  /* action=reanalyze & action=backfill ditangani di atas (410). */
 
   /*
    * Keep-alive juga menjadi "penyapu" run yang menggantung.
