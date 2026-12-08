@@ -32,6 +32,10 @@ export interface LiveTicketRow {
   status: string | null;
   win_probability: number | string | null;
   created_at: string | null;
+  /** 'sent'/'manual' = resmi; 'send_failed'/'not_configured' = tercatat
+   * tapi tidak pernah diterima pemilik → dikeluarkan dari statistik.
+   * null = baris warisan (dulu hanya dicatat saat terkirim). */
+  delivery_status?: string | null;
 }
 
 export interface LiveTicketLegRow {
@@ -73,7 +77,7 @@ export interface VariantSlice {
 }
 
 export interface LiveTicketReport {
-  generatedFrom: { recordedTickets: number; legacyTickets: number; lateRecordedTickets: number; duplicateTickets: number };
+  generatedFrom: { recordedTickets: number; legacyTickets: number; lateRecordedTickets: number; duplicateTickets: number; undeliveredTickets: number };
   variants: VariantSlice[];
   ledger: { settled: number; target: number; pct: number; withClose: number };
   verdict: string;
@@ -179,6 +183,7 @@ export interface SelectedLiveTickets {
   legacyTickets: number;
   lateRecordedTickets: number;
   duplicateTickets: number;
+  undeliveredTickets: number;
 }
 
 /**
@@ -243,6 +248,7 @@ export function selectLiveReportTickets(
   let legacyTickets = 0;
   let lateRecordedTickets = 0;
   let duplicateTickets = 0;
+  let undeliveredTickets = 0;
   const seenSignatures = new Set<string>();
   const chronological = tickets.slice().sort((a, b) =>
     String(a.created_at ?? "").localeCompare(String(b.created_at ?? "")));
@@ -250,6 +256,15 @@ export function selectLiveReportTickets(
     const variant = variantOfTicketName(ticket.parlay_name);
     if (!variant) {
       legacyTickets += 1;
+      continue;
+    }
+    /* Tiket tercatat tapi tidak pernah terkirim ke pemilik (Telegram
+     * gagal/belum dikonfigurasi) bukan rekomendasi yang benar-benar
+     * diterima siapa pun — dikeluarkan dari statistik, dihitung
+     * terbuka. null/'sent'/'manual' tetap terhitung. */
+    const delivery = (ticket.delivery_status ?? "").toLowerCase();
+    if (delivery === "send_failed" || delivery === "not_configured") {
+      undeliveredTickets += 1;
       continue;
     }
     if (isLateRecorded(ticket)) {
@@ -268,7 +283,7 @@ export function selectLiveReportTickets(
     if (list) list.push(ticket);
     else byVariant.set(variant, [ticket]);
   }
-  return { byVariant, legsByTicket, legacyTickets, lateRecordedTickets, duplicateTickets };
+  return { byVariant, legsByTicket, legacyTickets, lateRecordedTickets, duplicateTickets, undeliveredTickets };
 }
 
 export function buildLiveTicketReport(
@@ -276,7 +291,7 @@ export function buildLiveTicketReport(
   legs: LiveTicketLegRow[],
   ledger: LedgerProgressInput,
 ): LiveTicketReport {
-  const { byVariant, legsByTicket, legacyTickets, lateRecordedTickets, duplicateTickets } =
+  const { byVariant, legsByTicket, legacyTickets, lateRecordedTickets, duplicateTickets, undeliveredTickets } =
     selectLiveReportTickets(tickets, legs);
 
   const variants = LIVE_VARIANTS.map((variant) =>
@@ -301,6 +316,9 @@ export function buildLiveTicketReport(
   if (duplicateTickets > 0) {
     verdict += ` ${duplicateTickets} tiket duplikat (komposisi identik tercatat berulang) dikeluarkan dari statistik — hanya pencatatan pertama yang dihitung; baris aslinya tetap tersimpan di basis data.`;
   }
+  if (undeliveredTickets > 0) {
+    verdict += ` ${undeliveredTickets} tiket tercatat tetapi tidak terkirim ke Telegram (gagal kirim/belum terkonfigurasi) dikeluarkan dari statistik — tiket itu tidak pernah diterima pemilik; snapshotnya tetap tersimpan dan ter-settle sebagai jejak.`;
+  }
 
   return {
     generatedFrom: {
@@ -308,6 +326,7 @@ export function buildLiveTicketReport(
       legacyTickets,
       lateRecordedTickets,
       duplicateTickets,
+      undeliveredTickets,
     },
     variants,
     ledger: {

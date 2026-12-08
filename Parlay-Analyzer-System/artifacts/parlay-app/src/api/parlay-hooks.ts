@@ -833,7 +833,7 @@ export interface LiveVariantSlice {
 }
 
 export interface LiveTicketReport {
-  generatedFrom: { recordedTickets: number; legacyTickets: number; lateRecordedTickets: number; duplicateTickets: number };
+  generatedFrom: { recordedTickets: number; legacyTickets: number; lateRecordedTickets: number; duplicateTickets: number; undeliveredTickets: number };
   variants: LiveVariantSlice[];
   ledger: { settled: number; target: number; pct: number; withClose: number };
   verdict: string;

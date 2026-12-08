@@ -112,6 +112,13 @@ export function LiveTicketReportPanel() {
                   yang dihitung, baris aslinya tetap tersimpan.
                 </p>
               )}
+              {data.generatedFrom.undeliveredTickets > 0 && (
+                <p className="text-[11px] font-medium text-amber-500">
+                  {data.generatedFrom.undeliveredTickets} tiket tercatat tetapi tidak terkirim ke Telegram
+                  (gagal kirim/belum terkonfigurasi) dikeluarkan dari statistik — tiket itu tidak pernah
+                  diterima pemilik; snapshotnya tetap tersimpan sebagai jejak.
+                </p>
+              )}
               {data.generatedFrom.legacyTickets > 0 && (
                 <p className="text-[11px] text-muted-foreground">
                   {data.generatedFrom.legacyTickets} tiket lama (komposer lama) tidak dicampur ke laporan varian ini.

@@ -22,7 +22,7 @@ async function loadTickets(): Promise<LiveTicketRow[]> {
   for (let from = 0; from < MAX_ROWS; from += PAGE) {
     const { data, error } = await supabase
       .from("parlays")
-      .select("id, parlay_name, status, win_probability, created_at")
+      .select("id, parlay_name, status, win_probability, created_at, delivery_status")
       .order("created_at", { ascending: true })
       .range(from, from + PAGE - 1);
     if (error) throw new Error(`Gagal membaca parlays: ${error.message}`);
