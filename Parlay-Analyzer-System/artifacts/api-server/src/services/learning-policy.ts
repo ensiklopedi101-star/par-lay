@@ -68,6 +68,27 @@ export function parseLearningPolicy(value: unknown): LearningPolicy {
   };
 }
 
+/**
+ * Tanda tangan kanonik sebuah kebijakan untuk dedupe proposal.
+ *
+ * Siklus belajar harian berulang kali mengusulkan kebijakan kandidat yang
+ * PERSIS sama (lantai confidence 7.5; eksklusi Totals) hanya karena data
+ * training nyaris tidak berubah antar-hari — produksi menumpuk v2..v5
+ * sebagai duplikat berganti tanggal dan membakar satu panggilan LLM per
+ * hari tanpa menambah bukti. Dua kebijakan dianggap sama bila angka dan
+ * himpunan eksklusinya sama, tanpa peduli urutan array atau format angka
+ * mentah dari model.
+ */
+export function learningPolicySignature(policyInput: unknown): string {
+  const policy = parseLearningPolicy(policyInput);
+  const excluded = MARKET_FAMILIES.filter((family) => policy.excludedMarketFamilies.includes(family));
+  return `c=${policy.minConfidence.toFixed(2)}|ev=${policy.minEvPercent.toFixed(2)}|x=${excluded.join(",")}`;
+}
+
+export function sameLearningPolicy(a: unknown, b: unknown): boolean {
+  return learningPolicySignature(a) === learningPolicySignature(b);
+}
+
 export function isPolicyStrictlyTighter(candidate: LearningPolicy, baseline: LearningPolicy): boolean {
   return candidate.minConfidence > baseline.minConfidence
     || candidate.minEvPercent > baseline.minEvPercent
