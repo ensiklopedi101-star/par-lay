@@ -77637,6 +77637,45 @@ var require_multer = __commonJS({
   }
 });
 
+// src/services/job-runs.ts
+var job_runs_exports = {};
+__export(job_runs_exports, {
+  analyzeRunStatus: () => analyzeRunStatus,
+  recordJobRun: () => recordJobRun
+});
+async function recordJobRun(record2, client) {
+  const supabase2 = client ?? supabase;
+  if (!supabase2) return false;
+  try {
+    const { error } = await supabase2.from("automation_job_runs").insert({
+      job: record2.job,
+      source: record2.source ?? null,
+      status: record2.status,
+      summary: record2.summary ?? {},
+      error: record2.error ?? null,
+      started_at: record2.startedAt?.toISOString() ?? null,
+      finished_at: (record2.finishedAt ?? /* @__PURE__ */ new Date()).toISOString()
+    });
+    if (error) throw error;
+    return true;
+  } catch (err) {
+    logger.warn({ err, job: record2.job }, "[JOB-RUNS] Gagal menulis jejak run (pekerjaan utama tidak terpengaruh)");
+    return false;
+  }
+}
+function analyzeRunStatus(summary) {
+  if (!summary) return "failed";
+  const analysed = Number(summary["analysed"] ?? summary["analyzed"] ?? 0);
+  return analysed > 0 ? "completed" : "empty";
+}
+var init_job_runs = __esm({
+  "src/services/job-runs.ts"() {
+    "use strict";
+    init_supabase_client();
+    init_logger();
+  }
+});
+
 // src/lib/telegram-format.ts
 function formatTicketMessage(ticket, generatedAt = /* @__PURE__ */ new Date()) {
   const lines = [];
@@ -78434,45 +78473,6 @@ var init_price_hunt_live = __esm({
     init_price_hunt();
     init_logger();
     NO_FRESHNESS_LIMIT = Number.MAX_SAFE_INTEGER;
-  }
-});
-
-// src/services/job-runs.ts
-var job_runs_exports = {};
-__export(job_runs_exports, {
-  analyzeRunStatus: () => analyzeRunStatus,
-  recordJobRun: () => recordJobRun
-});
-async function recordJobRun(record2, client) {
-  const supabase2 = client ?? supabase;
-  if (!supabase2) return false;
-  try {
-    const { error } = await supabase2.from("automation_job_runs").insert({
-      job: record2.job,
-      source: record2.source ?? null,
-      status: record2.status,
-      summary: record2.summary ?? {},
-      error: record2.error ?? null,
-      started_at: record2.startedAt?.toISOString() ?? null,
-      finished_at: (record2.finishedAt ?? /* @__PURE__ */ new Date()).toISOString()
-    });
-    if (error) throw error;
-    return true;
-  } catch (err) {
-    logger.warn({ err, job: record2.job }, "[JOB-RUNS] Gagal menulis jejak run (pekerjaan utama tidak terpengaruh)");
-    return false;
-  }
-}
-function analyzeRunStatus(summary) {
-  if (!summary) return "failed";
-  const analysed = Number(summary["analysed"] ?? summary["analyzed"] ?? 0);
-  return analysed > 0 ? "completed" : "empty";
-}
-var init_job_runs = __esm({
-  "src/services/job-runs.ts"() {
-    "use strict";
-    init_supabase_client();
-    init_logger();
   }
 });
 
@@ -84559,6 +84559,26 @@ async function buildAutomationStatus(input) {
         state: lastPrediction == null ? "missing" : (predHours ?? 999) <= 48 ? "proven" : "stale",
         note: "Termasuk analisis manual dari pemindaian \u2014 bukti tugasnya bekerja, bukan bukti jadwalnya."
       });
+      const lastRevalidated = await lastOf("ai_predictions", "last_revalidated_at", (q) => q.not("last_revalidated_at", "is", null));
+      const revalHours = hoursSince(lastRevalidated);
+      jobEvidence.push({
+        action: "revalidate",
+        artifact: "prediksi aktif terakhir direvalidasi",
+        lastArtifactAt: lastRevalidated,
+        hoursSince: revalHours,
+        state: lastRevalidated == null ? "missing" : (revalHours ?? 999) <= 26 ? "proven" : "stale",
+        note: lastRevalidated == null ? "Belum pernah ada prediksi yang direvalidasi." : "Revalidasi menumpang job analyze (4\xD7/hari) + langkah action=daily; dinilai dari last_revalidated_at, bukan deklarasi jadwal."
+      });
+      const lastNotifyRun = await lastOf("automation_job_runs", "created_at", (q) => q.eq("job", "notify-parlay"));
+      const notifyHours = hoursSince(lastNotifyRun);
+      jobEvidence.push({
+        action: "notify-parlay",
+        artifact: "run notify-parlay terakhir (automation_job_runs)",
+        lastArtifactAt: lastNotifyRun,
+        hoursSince: notifyHours,
+        state: lastNotifyRun == null ? "missing" : (notifyHours ?? 999) <= 26 ? "proven" : "stale",
+        note: lastNotifyRun == null ? "Belum ada jejak run notify \u2014 pengiriman Telegram tidak bisa dibuktikan dari database." : "Setiap run notify (terkirim, gagal, atau tanpa tiket) menulis jejak di automation_job_runs sejak 8 Des 2026."
+      });
       jobEvidence.push({
         action: "results",
         artifact: "fixture lewat tanpa skor akhir",
@@ -88913,8 +88933,6 @@ var import_express9 = __toESM(require_express2(), 1);
 init_odds_fetcher();
 init_logger();
 init_revalidation();
-init_baseline_backfill();
-init_reanalysis();
 
 // src/services/auto-analysis.ts
 init_supabase_client();
@@ -89191,23 +89209,38 @@ async function handleCron(req, res) {
     return;
   }
   if (action === "revalidate") {
-    res.json({
-      message: "Prediction revalidation started in background",
-      timestamp: (/* @__PURE__ */ new Date()).toISOString()
-    });
-    runRevalidation().catch(
-      (err) => logger.error({ err }, "Cron-triggered prediction revalidation failed")
-    );
+    const revalidateStartedAt = /* @__PURE__ */ new Date();
+    try {
+      const summary = await runRevalidation();
+      const { recordJobRun: recordJobRun2 } = await Promise.resolve().then(() => (init_job_runs(), job_runs_exports));
+      await recordJobRun2({
+        job: "revalidate",
+        source: "cron",
+        status: "completed",
+        summary,
+        startedAt: revalidateStartedAt
+      });
+      res.json({ message: "Revalidasi prediksi selesai", ...summary, timestamp: (/* @__PURE__ */ new Date()).toISOString() });
+    } catch (err) {
+      logger.error({ err }, "Cron-triggered prediction revalidation failed");
+      const { recordJobRun: recordJobRun2 } = await Promise.resolve().then(() => (init_job_runs(), job_runs_exports));
+      await recordJobRun2({
+        job: "revalidate",
+        source: "cron",
+        status: "failed",
+        error: err instanceof Error ? err.message : String(err),
+        startedAt: revalidateStartedAt
+      });
+      res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+    }
     return;
   }
-  if (action === "backfill") {
-    res.json({
-      message: "Baseline odds backfill started in background",
+  if (action === "backfill" || action === "reanalyze") {
+    res.status(410).json({
+      error: `action=${action} dipensiunkan: fire-and-forget tidak berjalan di serverless.`,
+      useInstead: action === "backfill" ? "POST /sync/backfill-baseline (admin)" : "POST /sync/reanalyze (admin)",
       timestamp: (/* @__PURE__ */ new Date()).toISOString()
     });
-    runBaselineBackfill({ dryRun: false }).catch(
-      (err) => logger.error({ err }, "Cron-triggered baseline backfill failed")
-    );
     return;
   }
   if (action === "closing") {
@@ -89291,7 +89324,23 @@ async function handleCron(req, res) {
         summary,
         startedAt: analyzeStartedAt
       });
-      res.json({ message: "Analisis otomatis selesai", ...summary });
+      let revalidation = null;
+      try {
+        const revalidateStartedAt = /* @__PURE__ */ new Date();
+        const revalSummary = await runRevalidation();
+        revalidation = revalSummary;
+        await recordJobRun2({
+          job: "revalidate",
+          source: "cron:analyze",
+          status: "completed",
+          summary: revalSummary,
+          startedAt: revalidateStartedAt
+        });
+      } catch (revalErr) {
+        logger.error({ err: revalErr }, "Revalidasi sesudah analyze gagal");
+        revalidation = { error: revalErr instanceof Error ? revalErr.message : String(revalErr) };
+      }
+      res.json({ message: "Analisis otomatis selesai", ...summary, revalidation });
     }).catch(async (err) => {
       logger.error({ err }, "Cron-triggered auto analysis gagal");
       const { recordJobRun: recordJobRun2 } = await Promise.resolve().then(() => (init_job_runs(), job_runs_exports));
@@ -89415,6 +89464,19 @@ async function handleCron(req, res) {
       } else {
         steps.push(skippedStep("analyze", "sisa anggaran waktu < 3 detik"));
       }
+      steps.push(await step("revalidate", async () => {
+        const revalidateStartedAt = /* @__PURE__ */ new Date();
+        const summary = await runRevalidation();
+        const { recordJobRun: recordJobRun2 } = await Promise.resolve().then(() => (init_job_runs(), job_runs_exports));
+        await recordJobRun2({
+          job: "revalidate",
+          source: "cron:daily",
+          status: "completed",
+          summary,
+          startedAt: revalidateStartedAt
+        });
+        return summary;
+      }));
       if (remainingMs(deadlineAt) > 1e4) {
         steps.push(await step("results", () => refreshElapsedFixtureResults({})));
       } else {
@@ -89439,14 +89501,6 @@ async function handleCron(req, res) {
       logger.error({ err }, "Cron harian gagal total");
       res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
     }
-    return;
-  }
-  if (action === "reanalyze") {
-    res.json({
-      message: "Triggered AI re-analysis started in background",
-      timestamp: (/* @__PURE__ */ new Date()).toISOString()
-    });
-    runBaselineBackfill({ dryRun: false }).then(() => runRevalidationAndTriggeredReanalysis({ maxPerRun: 5 })).catch((err) => logger.error({ err }, "Cron-triggered AI re-analysis failed"));
     return;
   }
   const reaped = await closeStaleSyncRuns();
