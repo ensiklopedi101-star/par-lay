@@ -18,6 +18,7 @@ import {
   TEAM_STATS_JSON_COLUMNS,
 } from "../lib/team-stats-merge";
 import { normalizeStatsRow } from "../lib/stats-integrity";
+import { detectCorruptStatBlock } from "../lib/ingest-stat-guard";
 
 const router: IRouter = Router();
 
@@ -411,6 +412,21 @@ router.post("/stats/ingest", requireApiKey, async (req, res) => {
           success: false,
           error: `stat_type ${statType} bertentangan dengan isi data: ${contradiction}`,
           warnings: [`tidak ditulis — periksa deteksi stat_type di ekstensi`],
+        });
+        continue;
+      }
+      /* Penjaga blok korup/tertukar kolom (produksi 8 Des 2026: form
+       * Serie A tersimpan dengan GF=selisih gol, GA="W L L", PPG="64%",
+       * Pts=PPG — lolos validasi bentuk, lalu ditolak gerbang analisis
+       * berminggu-minggu tanpa ada yang tahu). Sekarang gagal terlihat
+       * di titik masuk; lihat lib/ingest-stat-guard.ts. */
+      const corruption = detectCorruptStatBlock(statType, statData);
+      if (corruption) {
+        results.push({
+          team: rawName,
+          success: false,
+          error: `blok ${statType} korup: ${corruption}`,
+          warnings: [`tidak ditulis — periksa pemetaan kolom di ekstensi`],
         });
         continue;
       }
