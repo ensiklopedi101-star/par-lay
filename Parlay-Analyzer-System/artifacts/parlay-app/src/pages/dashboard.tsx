@@ -579,6 +579,7 @@ export default function Dashboard() {
                         <span className="text-amber-500">
                           {[
                             ...reminder.missingLeagues.map((league) => `${league} belum ada`),
+                            ...(reminder.incompleteLeagues ?? []).map((league) => `${league} belum lengkap`),
                             ...reminder.staleLeagues.map((league) => `${league} perlu update`),
                           ].join(" · ")}
                         </span>
@@ -600,6 +601,21 @@ export default function Dashboard() {
                       : "Semua liga sudah memiliki data."}
                   </p>
                 </div>
+                <div className="rounded-md border border-orange-500/20 bg-orange-500/5 p-3">
+                  <div className="flex items-center gap-2 font-semibold text-orange-500">
+                    <CircleAlert className="w-4 h-4" />
+                    Liga stats belum lengkap ({statsHealth.incompleteLeagues?.length ?? 0})
+                  </div>
+                  <p className="mt-2 text-sm text-muted-foreground">
+                    {(statsHealth.incompleteLeagues?.length ?? 0) > 0
+                      ? statsHealth.incompleteLeagues.map((league) =>
+                          `${league.name}: ${league.teamsIncomplete} tim, blok kurang ${
+                            (league.missingBlocks ?? []).slice(0, 3).map((b) => b.key.replace("stats_", "")).join(", ") || "?"
+                          }`,
+                        ).join(" · ")
+                      : "Semua liga yang punya data sudah lengkap blok wajibnya."}
+                  </p>
+                </div>
                 <div className="rounded-md border border-amber-500/20 bg-amber-500/5 p-3">
                   <div className="flex items-center gap-2 font-semibold text-amber-500">
                     <RefreshCw className="w-4 h-4" />
@@ -615,6 +631,7 @@ export default function Dashboard() {
 
               {statsHealth.parlayReminders.length === 0 &&
                 statsHealth.missingLeagues.length === 0 &&
+                (statsHealth.incompleteLeagues?.length ?? 0) === 0 &&
                 statsHealth.staleLeagues.length === 0 && (
                   <p className="text-sm text-emerald-500">Stats sudah siap untuk liga yang dipantau.</p>
                 )}
