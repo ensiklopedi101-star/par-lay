@@ -9,6 +9,11 @@ import {
 } from "../services/ai-analysis";
 import { TEAM_STATS_STALE_DAYS } from "../lib/team-stats-freshness";
 import { findContradictoryColumns, normalizeStatsRow } from "../lib/stats-integrity";
+import {
+  seasonHealthStatus,
+  summarizeMissingBlocks,
+  type LeagueHealthStatus,
+} from "../lib/team-stats-health";
 
 const router: IRouter = Router();
 
@@ -115,7 +120,9 @@ router.get("/stats/health", async (_req, res) => {
       teamsIncomplete: number;
       latestUpdatedAt: string | null;
       ageDays: number | null;
-      status: "missing" | "stale" | "current";
+      status: LeagueHealthStatus;
+      /** Blok wajib yang hilang pada musim terbaru (untuk status incomplete). */
+      missingBlocks: Array<{ key: string; teams: number }>;
       /** Rincian per musim — dulu dua musim tercampur dalam satu angka. */
       bySeason: Array<{
         season: string;
@@ -125,7 +132,8 @@ router.get("/stats/health", async (_req, res) => {
         incomplete: number;
         latestUpdatedAt: string | null;
         ageDays: number | null;
-        status: "missing" | "stale" | "current";
+        status: LeagueHealthStatus;
+        missingBlocks: Array<{ key: string; teams: number }>;
       }>;
       /** Blok yang isinya milik kolom lain (mis. "Conceded" di kolom scored). */
       contradictoryBlocks: number;
@@ -160,6 +168,7 @@ router.get("/stats/health", async (_req, res) => {
       const bySeason = seasonKeys.map((season) => {
         const seasonRows = rowsBySeason.get(season) ?? [];
         let complete = 0;
+        const missingKeysPerRow: Array<readonly string[]> = [];
         for (const row of seasonRows) {
           const contradictory = findContradictoryColumns(row);
           contradictoryBlocks += contradictory.length;
@@ -171,7 +180,9 @@ router.get("/stats/health", async (_req, res) => {
              */
             const normalized = normalizeStatsRow(row);
             derivedBlocks += normalized.derived.length;
-            if (assessTeamStatsQuality(normalized.stats).valid) complete += 1;
+            const quality = assessTeamStatsQuality(normalized.stats);
+            if (quality.valid) complete += 1;
+            else missingKeysPerRow.push(quality.missingKeys);
           }
         }
         const latestUpdatedAt = latestDate(seasonRows.map((row) => row.updated_at));
@@ -185,10 +196,16 @@ router.get("/stats/health", async (_req, res) => {
           ageDays: latestUpdatedAt
             ? Math.max(0, Math.floor((now - new Date(latestUpdatedAt).getTime()) / (24 * 60 * 60 * 1000)))
             : null,
-          status: (complete === 0
-            ? "missing"
-            : latestUpdatedAt && new Date(latestUpdatedAt).getTime() >= staleCutoff ? "current" : "stale") as
-            "missing" | "stale" | "current",
+          /* Baris ADA tetapi tak satu pun lengkap = "incomplete", bukan
+           * "missing" — dashboard dulu menulis "belum ada" untuk data
+           * yang sebenarnya sudah masuk sebagian (Serie A, 8 Des 2026). */
+          status: seasonHealthStatus({
+            rows: seasonRows.length,
+            complete,
+            latestUpdatedAt,
+            staleCutoffMs: staleCutoff,
+          }),
+          missingBlocks: summarizeMissingBlocks(missingKeysPerRow),
         };
       });
 
@@ -205,6 +222,7 @@ router.get("/stats/health", async (_req, res) => {
         latestUpdatedAt,
         ageDays,
         status: latestSeason?.status ?? "missing",
+        missingBlocks: latestSeason?.missingBlocks ?? [],
         bySeason,
         contradictoryBlocks,
         derivedBlocks,
@@ -249,6 +267,7 @@ router.get("/stats/health", async (_req, res) => {
           .filter((value): value is string => Boolean(value)),
       ));
       const missingLeagues = leagues.filter((league) => healthByKey.get(canonicalLeague(league))?.status === "missing");
+      const incompleteLeagues = leagues.filter((league) => healthByKey.get(canonicalLeague(league))?.status === "incomplete");
       const staleLeagues = leagues.filter((league) => {
         const health = healthByKey.get(canonicalLeague(league));
         if (!health || health.status === "missing") return false;
@@ -262,13 +281,14 @@ router.get("/stats/health", async (_req, res) => {
         createdAt: parlay.created_at,
         leagues,
         missingLeagues,
+        incompleteLeagues,
         staleLeagues,
-        needsUpdate: missingLeagues.length > 0 || staleLeagues.length > 0,
+        needsUpdate: missingLeagues.length > 0 || incompleteLeagues.length > 0 || staleLeagues.length > 0,
       };
     }).filter((reminder) => reminder.needsUpdate);
 
     const leagues = Array.from(healthByKey.values()).sort((a, b) => {
-      const order = { missing: 0, stale: 1, current: 2 };
+      const order: Record<LeagueHealthStatus, number> = { missing: 0, incomplete: 1, stale: 2, current: 3 };
       return order[a.status] - order[b.status] || a.name.localeCompare(b.name);
     });
 
@@ -278,6 +298,7 @@ router.get("/stats/health", async (_req, res) => {
       totalLeagues: leagues.length,
       coveredLeagues: leagues.filter((league) => league.status !== "missing").length,
       missingLeagues: leagues.filter((league) => league.status === "missing"),
+      incompleteLeagues: leagues.filter((league) => league.status === "incomplete"),
       staleLeagues: leagues.filter((league) => league.status === "stale"),
       leagues,
       parlayReminders,

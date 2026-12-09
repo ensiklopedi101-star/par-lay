@@ -1020,7 +1020,9 @@ export interface StatsLeagueHealth {
   teamsIncomplete: number;
   latestUpdatedAt: string | null;
   ageDays: number | null;
-  status: "missing" | "stale" | "current";
+  status: "missing" | "incomplete" | "stale" | "current";
+  /** Blok wajib yang hilang pada musim terbaru (status incomplete). */
+  missingBlocks?: Array<{ key: string; teams: number }>;
 }
 
 export interface StatsParlayReminder {
@@ -1030,6 +1032,7 @@ export interface StatsParlayReminder {
   createdAt: string;
   leagues: string[];
   missingLeagues: string[];
+  incompleteLeagues: string[];
   staleLeagues: string[];
   needsUpdate: boolean;
 }
@@ -1040,6 +1043,7 @@ export interface StatsHealth {
   totalLeagues: number;
   coveredLeagues: number;
   missingLeagues: StatsLeagueHealth[];
+  incompleteLeagues: StatsLeagueHealth[];
   staleLeagues: StatsLeagueHealth[];
   leagues: StatsLeagueHealth[];
   parlayReminders: StatsParlayReminder[];

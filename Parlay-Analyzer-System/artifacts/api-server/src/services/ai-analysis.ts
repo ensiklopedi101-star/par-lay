@@ -162,7 +162,19 @@ function isMeaningfulStatValue(value: unknown): boolean {
 function hasSaneStatValues(value: unknown, key: string): boolean {
   if (!isMeaningfulStatValue(value)) return false;
   if (typeof value === "object" && value !== null) {
-    return Object.entries(value as Record<string, unknown>)
+    /* Metrik kosong DI DALAM blok (mis. "BTTS":"" pada stats_team_form
+     * hasil ingest FootyStats) diabaikan, bukan menggagalkan seluruh
+     * blok. Sebelumnya satu string kosong membuat stats_team_form
+     * dinilai "hilang": 20/20 tim Serie A 2026-27 tidak lengkap di
+     * endpoint health dan tertolak di gerbang analisis, padahal semua
+     * blok wajibnya terisi (produksi 8 Des 2026). Blok yang SELURUH
+     * metriknya kosong tetap gugur lewat isMeaningfulStatValue di atas
+     * (Object.keys kosong) dan lewat pemeriksaan per-metrik di sini
+     * bila tak satu pun metriknya bermakna. */
+    const entries = Object.entries(value as Record<string, unknown>)
+      .filter(([, metricValue]) => isMeaningfulStatValue(metricValue));
+    if (entries.length === 0) return false;
+    return entries
       .every(([metric, metricValue]) => hasSaneStatValues(metricValue, `${key}.${metric}`));
   }
   const metric = key.split(".").at(-1)?.toLowerCase() ?? "";
