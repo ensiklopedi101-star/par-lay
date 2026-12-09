@@ -18,7 +18,7 @@ import {
   TEAM_STATS_JSON_COLUMNS,
 } from "../lib/team-stats-merge";
 import { normalizeStatsRow } from "../lib/stats-integrity";
-import { detectCorruptStatBlock } from "../lib/ingest-stat-guard";
+import { detectCorruptStatBlock, isCupCompetitionSlug } from "../lib/ingest-stat-guard";
 
 const router: IRouter = Router();
 
@@ -185,11 +185,31 @@ async function upsertTeamStat(
        FC Twente & Go Ahead Eagles (Eredivisie 2026-27) dan diam-diam
        menolak semua tim promosi/baru di liga mana pun. `updated_at`
        di payload sudah cukup dan memang kolom tabelnya. */
-    const { data: inserted, error } = await supabase
+    let { data: inserted, error } = await supabase
       .from("team_season_stats")
       .insert(payload)
       .select("id")
       .maybeSingle();
+
+    if (error) {
+      /* Sama seperti jalur update: jangan biarkan blok warisan dari
+       * baris ekuivalen menggagalkan insert. Coba payload minimal. */
+      logger.warn(
+        { leagueSlug, season, teamName: displayTeam, statType, error: error.message },
+        "Ingest: insert penuh gagal, ulangi dengan payload minimal",
+      );
+      ({ data: inserted, error } = await supabase
+        .from("team_season_stats")
+        .insert({
+          league_slug: leagueSlug,
+          season,
+          team_name: displayTeam,
+          updated_at: payload.updated_at,
+          [statType]: payload[statType],
+        })
+        .select("id")
+        .maybeSingle());
+    }
 
     if (error) {
       return { success: false, error: error.message };
