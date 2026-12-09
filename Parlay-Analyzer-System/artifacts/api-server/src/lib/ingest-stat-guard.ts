@@ -150,6 +150,21 @@ function detectFormCorruption(statData: Record<string, unknown>): string | null 
 }
 
 /**
+ * Kompetisi piala (domestik maupun Eropa) memakai skuad yang sama
+ * dengan liga domestiknya, jadi baris di sana TIDAK boleh dianggap
+ * "tim asing" oleh penjaga lintas-liga. Versi lama hanya mengenali
+ * awalan uefa-/international-; slug seperti germany-dfb-pokal lolos
+ * sebagai "liga domestik lain" dan bisa menahan ingest Bundesliga
+ * untuk tim yang sama (kandidat penyebab 3 tim ter-skip, Des 2026).
+ */
+export function isCupCompetitionSlug(slug: string): boolean {
+  const s = slug.toLowerCase();
+  return s.startsWith("uefa-")
+    || s.startsWith("international-")
+    || /(cup|pokal|copa|taca|knvb|dfb|coupe)/.test(s);
+}
+
+/**
  * Kembalikan alasan penolakan bila blok korup/tertukar, atau null bila
  * boleh disimpan. Blok kosong/tidak bermakna dikembalikan null — itu
  * urusan validasi bentuk yang sudah ada, bukan penjaga ini.

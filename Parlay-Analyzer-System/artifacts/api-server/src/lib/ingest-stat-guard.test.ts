@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { detectCorruptStatBlock } from "./ingest-stat-guard";
+import { detectCorruptStatBlock, isCupCompetitionSlug } from "./ingest-stat-guard";
 
 /**
  * Blok korup produksi 8 Des 2026 (Serie A 2026-27, tersimpan di
@@ -62,4 +62,13 @@ test("rasio di atas 100% yang sah (Home Advantage) lolos; persentase kejadian >1
 test("rekor W-D-L HT tidak dianggap angka negatif; blok kosong bukan urusan penjaga", () => {
   assert.equal(detectCorruptStatBlock("stats_ht", { MP: "14", "W - D - L (HT)": "3-1-2" }), null);
   assert.equal(detectCorruptStatBlock("stats_team_form", { MP: "", W: "" }), null);
+});
+
+test("slug kompetisi piala dikenali luas; liga domestik tidak", () => {
+  for (const cup of ["uefa-champions-league", "international-world-cup", "germany-dfb-pokal", "england-fa-cup", "spain-copa-del-rey", "netherlands-knvb-cup", "france-coupe-de-france"]) {
+    assert.equal(isCupCompetitionSlug(cup), true, cup);
+  }
+  for (const league of ["germany-bundesliga", "england-premier-league", "england-championship", "italy-serie-a"]) {
+    assert.equal(isCupCompetitionSlug(league), false, league);
+  }
 });
