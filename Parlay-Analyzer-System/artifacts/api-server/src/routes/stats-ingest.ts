@@ -155,20 +155,51 @@ async function upsertTeamStat(
     if (existingValue !== null && existingValue !== undefined) payload[column] = existingValue;
   }
   const existingStat = sanitizedExisting[statType];
-  payload[statType] = {
-    ...(existingStat && typeof existingStat === "object" && !Array.isArray(existingStat)
-      ? existingStat as Record<string, unknown>
-      : {}),
-    ...statData,
-  };
+  /* stats_team_form ditulis ULANG PENUH, tidak digabung ke blok lama.
+   * Tabel form FootyStats adalah satu scrape atomik; menggabung
+   * ({...lama, ...baru}) membuat nilai korup dari penulisan lama
+   * (produksi 8 Des 2026: kolom tertukar + kunci sampah "AVG"/"xGF"/
+   * "Last 5") tidak pernah tertimpa dan menempel selamanya. Blok lain
+   * tetap digabung — kategori itu sah dikirim sebagian-sebagian. */
+  payload[statType] = statType === "stats_team_form"
+    ? { ...statData }
+    : {
+        ...(existingStat && typeof existingStat === "object" && !Array.isArray(existingStat)
+          ? existingStat as Record<string, unknown>
+          : {}),
+        ...statData,
+      };
 
   if (target && existingId) {
     // Update existing row (hanya kolom stat_type yang berubah)
     // Match by the same natural key to avoid relying on id typing.
-    const { error } = await supabase
+    let { error } = await supabase
       .from("team_season_stats")
       .update(payload)
       .eq("id", existingId);
+
+    if (error) {
+      /* Payload update membawa SELURUH kolom tersimpan, jadi satu blok
+       * warisan yang melanggar constraint database membatalkan ingest
+       * yang sah untuk kolom lain (pola baris RB Leipzig: blok
+       * goals_conceded terkontaminasi sejak 8 Des). Ulangi dengan
+       * payload minimal — hanya identitas + kolom target — agar data
+       * baru tetap masuk dan blok korup tidak ikut ditulis ulang. */
+      logger.warn(
+        { leagueSlug, season, teamName: displayTeam, statType, error: error.message },
+        "Ingest: update penuh gagal, ulangi dengan payload minimal",
+      );
+      ({ error } = await supabase
+        .from("team_season_stats")
+        .update({
+          league_slug: leagueSlug,
+          season,
+          team_name: displayTeam,
+          updated_at: payload.updated_at,
+          [statType]: payload[statType],
+        })
+        .eq("id", existingId));
+    }
 
     if (error) {
       return { success: false, error: error.message };
@@ -357,7 +388,7 @@ router.post("/stats/ingest", requireApiKey, async (req, res) => {
      * dikecualikan: klub yang sama sah tampil di liga domestik dan
      * Champions League pada musim yang sama.
      */
-    const isCupLeague = (slug: string) => slug.startsWith("uefa-") || slug.startsWith("international-");
+    const isCupLeague = isCupCompetitionSlug;
     const foreignTeamLeagues = new Map<string, string>();
     if (!isCupLeague(leagueSlug)) {
       const { data: foreignRows, error: foreignError } = await supabase
@@ -460,10 +491,23 @@ router.post("/stats/ingest", requireApiKey, async (req, res) => {
         continue;
       }
 
-      /* Penjaga lintas-liga (lihat pemuatan foreignTeamLeagues di atas). */
-      const foreignLeague = [teamIdentityKey(rawName), teamIdentityKey(rawName, leagueSlug)]
-        .map((key) => foreignTeamLeagues.get(key))
-        .find(Boolean);
+      /* Penjaga lintas-liga (lihat pemuatan foreignTeamLeagues di atas).
+       * Pengecualian: tim yang SUDAH punya baris di liga tujuan tidak
+       * boleh tertahan oleh baris nyasar di liga lain — baris sahnya
+       * sendiri yang sedang diperbarui. Tanpa pengecualian ini, satu
+       * baris salah-liga (atau baris piala domestik yang slug-nya tidak
+       * dikenali sebagai piala) membekukan tim itu selamanya: setiap
+       * ingest benar ditolak karena kesalahan lama orang lain. */
+      const alreadyInTargetLeague = findEquivalentTeamStatsRows(
+        existingStatsRows,
+        canonicalTeamName(rawName, leagueSlug),
+        leagueSlug,
+      ).length > 0;
+      const foreignLeague = alreadyInTargetLeague
+        ? undefined
+        : [teamIdentityKey(rawName), teamIdentityKey(rawName, leagueSlug)]
+            .map((key) => foreignTeamLeagues.get(key))
+            .find(Boolean);
       if (foreignLeague) {
         results.push({
           team: rawName,
