@@ -9,8 +9,8 @@
  */
 import { supabase } from "../lib/supabase-client";
 import { logger } from "../lib/logger";
-import { formatVariantsMessage } from "../lib/telegram-format";
-import { buildParlayVariants, type ParlayVariants } from "../lib/quant/market-first";
+import { formatSingleLegsMessage } from "../lib/telegram-format";
+import { buildParlayVariants, buildSingleLegPicks, type ParlayVariants, type SingleLegPicks } from "../lib/quant/market-first";
 import { candidatesFromSelectionRows, type FixtureMeta, type SelectionRow } from "./parlay-candidates";
 import { loadUpcomingSelectionRows } from "./upcoming-selections";
 import { computeContextForCandidates } from "./context-live";
@@ -36,6 +36,33 @@ export interface TelegramNotifyResult {
 export function deliveryStatusForSend(sent: boolean, configured: boolean): string {
   if (sent) return "sent";
   return configured ? "send_failed" : "not_configured";
+}
+
+/**
+ * Susun PILIHAN LEG TUNGGAL yang tampil di Telegram & panel
+ * (keputusan pemilik 13 Des 2026): jalurnya berbagi loader ledger,
+ * konteks jadwal, dan gerbang yang sama dengan tiket pasar-dulu —
+ * yang berubah hanya keluarannya: leg satu per satu, bukan parlay jadi.
+ */
+export async function buildLiveSingleLegPicks(): Promise<SingleLegPicks | null> {
+  if (!supabase) return null;
+  let selectionRows: SelectionRow[];
+  let meta: Map<number, FixtureMeta>;
+  try {
+    const loaded = await loadUpcomingSelectionRows(supabase);
+    selectionRows = loaded.rows;
+    meta = loaded.meta;
+  } catch (error) {
+    logger.warn({ error }, "[TELEGRAM] gagal membaca ledger");
+    return null;
+  }
+  if (selectionRows.length === 0) return null;
+  const candidates = candidatesFromSelectionRows(selectionRows, meta, { requirePassing: false });
+  const contextByCandidate = await computeContextForCandidates(
+    candidates.map((c) => ({ fixtureId: c.fixtureId, marketKey: c.marketKey })),
+  );
+  const picks = buildSingleLegPicks(candidates, { contextByCandidate });
+  return picks.legs.length > 0 ? picks : null;
 }
 
 /** Susun tiket yang sama persis dengan yang tampil di panel Komposisi. */
@@ -93,9 +120,9 @@ export async function sendTelegramMessage(text: string): Promise<TelegramNotifyR
 export async function notifyParlayViaTelegram(): Promise<TelegramNotifyResult> {
   const startedAt = new Date();
   const { recordJobRun } = await import("./job-runs");
-  const variants = await buildLiveMarketFirstTicket();
-  if (!variants) {
-    const reason = "Tidak ada tiket pasar-dulu yang bisa disusun dari ledger saat ini.";
+  const picks = await buildLiveSingleLegPicks();
+  if (!picks) {
+    const reason = "Tidak ada leg tunggal yang lolos gerbang dari ledger saat ini.";
     await recordJobRun({
       job: "notify-parlay",
       source: "telegram-notify",
@@ -105,30 +132,41 @@ export async function notifyParlayViaTelegram(): Promise<TelegramNotifyResult> {
     });
     return { sent: false, reason, deliveryStatus: "no_ticket" };
   }
-  for (const ticket of [variants.utama, variants.booster, variants.jackpot]) {
-    if (ticket) await enrichTicketWithPriceHunt(ticket);
+  /* Berburu harga per leg: bungkus sebagai tiket 1-leg agar enricher
+   * yang sudah teruji bisa dipakai apa adanya. */
+  for (const leg of picks.legs) {
+    const wrapper = {
+      legs: [leg],
+      combinedOdds: leg.selection.odds,
+      pCombined: leg.pUsed,
+      fairOdds: leg.pUsed > 0 ? 1 / leg.pUsed : Infinity,
+      evVsBook: leg.pUsed * leg.selection.odds - 1,
+      marginPaid: null,
+      targetOdds: 0,
+      targetReached: false,
+      notes: [],
+    };
+    await enrichTicketWithPriceHunt(wrapper as never);
   }
   const configured = Boolean(process.env["TELEGRAM_BOT_TOKEN"] && process.env["TELEGRAM_CHAT_ID"]);
-  const result = await sendTelegramMessage(formatVariantsMessage(variants));
+  const result = await sendTelegramMessage(formatSingleLegsMessage(picks));
   const deliveryStatus = deliveryStatusForSend(result.sent, configured);
-  /* Catat SELALU, apa pun hasil kirimnya: snapshot + status pengiriman.
-   * Laporan live hanya menghitung 'sent'/'manual' sebagai tiket resmi;
-   * yang gagal terkirim tetap tersimpan, ter-settle, dan dilaporkan
-   * terpisah — bukan hilang. Pencatatan tidak boleh menggagalkan
-   * notifikasi; kegagalannya dicatat di log + jejak run. */
-  let recordedVariants: string[] = [];
+  /* Catat pilihan leg sebagai baris 1-leg (MARKET_FIRST_SINGLE) apa pun
+   * hasil kirimnya — catatan per leg harus tetap bisa diaudit walau
+   * Telegram gagal. Parlay jadi tidak lagi dicatat/dikirim. */
+  let recordedLegs: string[] = [];
   let recordError: string | null = null;
   try {
-    const { recordVariantTickets } = await import("./ticket-recorder");
-    const recorded = await recordVariantTickets(variants, {
+    const { recordSingleLegPicks } = await import("./ticket-recorder");
+    const recorded = await recordSingleLegPicks(picks.legs, {
       deliveryStatus,
       deliveryReason: result.reason.slice(0, 300),
     });
-    recordedVariants = recorded.recorded.map((r) => r.variant);
-    logger.info({ recorded: recordedVariants, deliveryStatus }, "[TELEGRAM] Tiket tercatat sebagai snapshot");
+    recordedLegs = recorded.recorded.map((r) => `${r.fixtureId}:${r.marketKey}`);
+    logger.info({ recorded: recordedLegs.length, deliveryStatus }, "[TELEGRAM] Pilihan leg tunggal tercatat");
   } catch (err) {
     recordError = err instanceof Error ? err.message : String(err);
-    logger.warn({ recordError }, "[TELEGRAM] Gagal mencatat tiket (notifikasi sudah diproses)");
+    logger.warn({ recordError }, "[TELEGRAM] Gagal mencatat leg tunggal (notifikasi sudah diproses)");
   }
   await recordJobRun({
     job: "notify-parlay",
@@ -137,12 +175,14 @@ export async function notifyParlayViaTelegram(): Promise<TelegramNotifyResult> {
     summary: {
       reason: result.reason,
       deliveryStatus,
-      recorded: recordedVariants,
+      mode: "single-legs",
+      legs: picks.legs.length,
+      recorded: recordedLegs,
       ...(recordError ? { recordError } : {}),
     },
     error: recordError,
     startedAt,
   });
-  const main = variants.utama ?? variants.booster ?? variants.jackpot!;
-  return { ...result, legs: main.legs.length, combinedOdds: main.combinedOdds, deliveryStatus, recorded: recordedVariants };
+  const top = picks.legs[0]!;
+  return { ...result, legs: picks.legs.length, combinedOdds: top.selection.odds, deliveryStatus, recorded: recordedLegs };
 }

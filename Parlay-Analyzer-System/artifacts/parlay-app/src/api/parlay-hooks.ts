@@ -766,6 +766,14 @@ export interface ParlayComposition {
   maxLegs: number;
   ledgerRows?: number;
   marketFirst?: MarketFirstTicketData | null;
+  /* Pilihan leg tunggal (keputusan pemilik 13 Des 2026): keluaran utama. */
+  singleLegs?: {
+    legs: MarketFirstTicketData["legs"];
+    poolSize: number;
+    gatedLegs: number;
+    excludedWorthless: number;
+    combine: Array<{ legs: number; combinedOdds: number; pCombined: number; fairOdds: number; evVsBook: number }>;
+  } | null;
   variants?: {
     utama: (MarketFirstTicketData & { variant?: string }) | null;
     booster: (MarketFirstTicketData & { variant?: string; boosterMarketKey?: string }) | null;
