@@ -374,6 +374,69 @@ export function buildMarketFirstTicket(
   return finalizeTicket(chosen, targetOdds, qualityNote(excludedWorthless, minOdds, maxMarketProb));
 }
 
+/* ───────────────────── Pilihan leg tunggal ───────────────────── */
+
+/**
+ * Keluaran LEG TUNGGAL (keputusan pemilik, 13 Des 2026, setelah 80 tiket
+ * settled hanya 6 menang melawan 8,5 ekspektasi): sistem berhenti
+ * menyajikan parlay jadi. Yang disajikan adalah leg-leg tunggal
+ * terkuat — di level leg, catatan produksi memang bagus (276 menang
+ * dari 391 leg settled, 70,6% vs ±58,9% janji probabilitasnya) —
+ * pemilik yang memadukannya menjadi parlay sendiri, dengan tabel
+ * gabungan jujur di bawah agar harga memadukan itu terlihat sebelum
+ * dipasang, bukan sesudah kalah.
+ */
+export interface SingleLegCombineRow {
+  legs: number;
+  combinedOdds: number;
+  /** Peluang gabungan (min independen & terkorelasi, dari analyzeParlay). */
+  pCombined: number;
+  fairOdds: number;
+  evVsBook: number;
+}
+
+export interface SingleLegPicks {
+  /** Leg terkuat, satu per laga, terurut skor pemilihan menurun. */
+  legs: MarketFirstLeg[];
+  poolSize: number;
+  gatedLegs: number;
+  excludedWorthless: number;
+  /** Harga memadukan leg teratas menjadi parlay: 3/4/5/6 leg. */
+  combine: SingleLegCombineRow[];
+}
+
+export interface SingleLegOptions extends MarketFirstOptions {
+  /** Jumlah leg yang disajikan (bawaan 12). */
+  limit?: number;
+}
+
+export function buildSingleLegPicks(
+  candidates: MarketFirstCandidate[],
+  options: SingleLegOptions = {},
+): SingleLegPicks {
+  const minOdds = options.minOdds ?? 1.25;
+  const maxMarketProb = options.maxMarketProb ?? 0.9;
+  const { pool, excludedWorthless, gatedLegs } = preparePool(candidates, options, {
+    minProb: options.minMarketProb ?? 0.55,
+    maxProb: maxMarketProb,
+    minOdds,
+  });
+  const legs = pool.slice(0, Math.max(1, options.limit ?? 12));
+  const combine: SingleLegCombineRow[] = [];
+  for (const size of [3, 4, 5, 6]) {
+    if (pool.length < size) break;
+    const attempt = evaluateLegs(pool.slice(0, size), options.seed);
+    combine.push({
+      legs: size,
+      combinedOdds: attempt.combinedOdds,
+      pCombined: attempt.pCombined,
+      fairOdds: attempt.pCombined > 0 ? 1 / attempt.pCombined : Infinity,
+      evVsBook: attempt.evVsBook,
+    });
+  }
+  return { legs, poolSize: pool.length, gatedLegs, excludedWorthless, combine };
+}
+
 /* ───────────────────── Tiga varian parlay ───────────────────── */
 
 export type ParlayVariantName = "utama" | "booster" | "jackpot";

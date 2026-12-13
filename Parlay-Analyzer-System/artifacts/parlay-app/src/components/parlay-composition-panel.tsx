@@ -103,6 +103,75 @@ export function ParlayCompositionPanel({
           </div>
         )}
 
+        {/* ── Pilihan leg tunggal (keluaran utama sejak 13 Des 2026) ── */}
+        {composition.singleLegs && composition.singleLegs.legs.length > 0 && (
+          <div className="space-y-2 rounded-md border border-emerald-500/30 bg-emerald-500/5 p-3">
+            <div className="flex flex-wrap items-center gap-2 text-sm font-medium">
+              <Sparkles className="h-4 w-4 text-emerald-600" />
+              📌 Pilihan Leg Tunggal ({composition.singleLegs.legs.length} leg terkuat)
+              <Badge variant="outline" className="text-[10px]">
+                keluaran utama — padukan sendiri
+              </Badge>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Sistem tidak lagi menyusun parlay jadi. Di level leg, catatan produksi 276 dari 391 leg
+              settled menang (70,6%). Memadukannya tetap melipatgandakan peluang kalah — lihat tabel
+              gabungan di bawah daftar.
+            </p>
+            <div className="space-y-1">
+              {composition.singleLegs.legs.map((leg, i) => (
+                <div
+                  key={`${leg.fixtureId}-${leg.marketKey}`}
+                  className="flex flex-wrap items-center gap-2 rounded border bg-background px-2 py-1 text-xs"
+                >
+                  <span className="font-mono text-muted-foreground">{i + 1}.</span>
+                  <Badge variant="outline" className="text-[10px]">{leg.selection.family}</Badge>
+                  <span className="font-medium">
+                    {leg.homeTeam && leg.awayTeam ? `${leg.homeTeam} vs ${leg.awayTeam} — ` : ""}{leg.displayLabel}
+                  </span>
+                  <span className="text-muted-foreground">@{leg.selection.odds}</span>
+                  {leg.bookmaker && (
+                    <Badge variant={leg.bookmaker === "M88" ? "default" : "outline"} className="text-[10px]">{leg.bookmaker === "M88" ? leg.bookmaker : `acuan ${leg.bookmaker}`}</Badge>
+                  )}
+                  <span className="ml-auto text-muted-foreground">
+                    peluang {pct(leg.pUsed)} · {characterLabel[leg.character] ?? leg.character}
+                  </span>
+                  {leg.priceHunt && leg.priceHunt.uplift > 0.001 && (
+                    <span className="text-emerald-600">
+                      terbaik @{leg.priceHunt.bestOdds.toFixed(2)} ({leg.priceHunt.bestBookmaker})
+                    </span>
+                  )}
+                  {leg.contextRisk && leg.contextRisk.level !== "tidak-diketahui" && (
+                    <span className={
+                      leg.contextRisk.level === "tinggi"
+                        ? "text-red-500"
+                        : leg.contextRisk.level === "sedang"
+                          ? "text-amber-600"
+                          : "text-emerald-600"
+                    }>
+                      konteks {leg.contextRisk.level}{leg.contextRisk.level === "tinggi" ? " ⚠" : ""}
+                    </span>
+                  )}
+                  {leg.substitutionHint && (
+                    <span className="w-full text-[11px] text-muted-foreground">↪ {leg.substitutionHint}</span>
+                  )}
+                </div>
+              ))}
+            </div>
+            {composition.singleLegs.combine.length > 0 && (
+              <div className="rounded border border-amber-500/30 bg-amber-500/5 px-2 py-1.5 text-xs text-muted-foreground">
+                <span className="font-medium text-amber-700">Bila leg teratas dipadukan:</span>{" "}
+                {composition.singleLegs.combine.map((row) => (
+                  <span key={row.legs} className="whitespace-nowrap">
+                    {row.legs} leg → odds {row.combinedOdds.toFixed(2)} (wajar {row.fairOdds.toFixed(2)}), peluang {(row.pCombined * 100).toFixed(1)}%
+                    {row.legs !== composition.singleLegs!.combine.at(-1)!.legs ? " · " : ""}
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
         {/* ── Tiket pasar-dulu ── */}
         {composition.marketFirst && (
           <div className="space-y-2 rounded-md border border-sky-500/30 bg-sky-500/5 p-3">

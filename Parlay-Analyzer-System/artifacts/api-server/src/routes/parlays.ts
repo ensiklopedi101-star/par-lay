@@ -405,6 +405,11 @@ router.get("/parlays/compose-preview", async (req, res) => {
       marketFirstCandidates.map((c) => ({ fixtureId: c.fixtureId, marketKey: c.marketKey })),
     );
     const variantsRaw = buildParlayVariants(marketFirstCandidates, { contextByCandidate });
+    /* Pilihan leg tunggal (keputusan pemilik 13 Des 2026): keluaran
+     * utama panel & Telegram sekarang daftar leg, bukan parlay jadi.
+     * Varian tetap dihitung untuk perbandingan historis panel. */
+    const { buildSingleLegPicks } = await import("../lib/quant/market-first");
+    const singleLegs = buildSingleLegPicks(marketFirstCandidates, { contextByCandidate });
 
     /*
      * Jalur hibrida (keputusan pemilik sistem, 17 Nov 2026): pilihan AI
@@ -495,7 +500,7 @@ router.get("/parlays/compose-preview", async (req, res) => {
     /* marketFirst dipertahankan sebagai alias varian Utama (kompatibilitas panel lama). */
     const marketFirst = variants.utama;
 
-    res.json({ ...composition, marketFirst, variants, scanPicks, ledgerRows: selectionRows.length });
+    res.json({ ...composition, marketFirst, variants, singleLegs, scanPicks, ledgerRows: selectionRows.length });
   } catch (err) {
     logger.error({ err }, "Gagal menyusun pratinjau komposisi parlay");
     res.status(500).json({ error: "Gagal menyusun pratinjau komposisi parlay" });

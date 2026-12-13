@@ -58225,23 +58225,23 @@ function hasSaneStatValues(value, key) {
     return entries.every(([metric2, metricValue]) => hasSaneStatValues(metricValue, `${key}.${metric2}`));
   }
   const metric = key.split(".").at(-1)?.toLowerCase() ?? "";
-  const allowsNegative = metric.includes("gd") || metric.includes("advantage") || metric.includes("actual");
+  const allowsNegative2 = metric.includes("gd") || metric.includes("advantage") || metric.includes("actual");
   if (typeof value === "number") {
     if (!Number.isFinite(value)) return false;
-    if (!allowsNegative && value < 0) return false;
+    if (!allowsNegative2 && value < 0) return false;
     if ((metric === "mp" || metric.includes("matches played")) && value <= 0) return false;
     return true;
   }
   if (typeof value !== "string") return true;
-  const allowsAboveHundred = allowsNegative;
+  const allowsAboveHundred = allowsNegative2;
   const percentageValues = [...value.matchAll(/(-?\d+(?:\.\d+)?)\s*%/g)].map((match) => Number(match[1]));
   if (percentageValues.some(
-    (percentage) => !Number.isFinite(percentage) || !allowsAboveHundred && percentage > 100 || !allowsNegative && percentage < 0
+    (percentage) => !Number.isFinite(percentage) || !allowsAboveHundred && percentage > 100 || !allowsNegative2 && percentage < 0
   )) {
     return false;
   }
   const numericValues = [...value.matchAll(/[-+]?\d+(?:\.\d+)?/g)].map((match) => Number(match[0]));
-  if (!allowsNegative && numericValues.some((numeric) => Number.isFinite(numeric) && numeric < 0)) {
+  if (!allowsNegative2 && numericValues.some((numeric) => Number.isFinite(numeric) && numeric < 0)) {
     return false;
   }
   if ((metric === "mp" || metric.includes("matches played")) && !numericValues.some((numeric) => Number.isFinite(numeric) && numeric > 0)) {
@@ -77703,45 +77703,35 @@ var init_job_runs = __esm({
 });
 
 // src/lib/telegram-format.ts
-function formatTicketMessage(ticket, generatedAt = /* @__PURE__ */ new Date()) {
+function formatSingleLegsMessage(picks, generatedAt = /* @__PURE__ */ new Date()) {
   const lines = [];
-  const title = ticket.variant === "booster" ? "\u{1F680} PARLAY BOOSTER" : ticket.variant === "jackpot" ? "\u{1F48E} PARLAY JACKPOT" : "\u{1F3AF} PARLAY UTAMA";
-  lines.push(`${title} \u2014 ${ticket.legs.length} leg`);
-  lines.push(`Peluang tiket (dari pasar): ${pct2(ticket.pCombined)}`);
-  lines.push(
-    `Odds bandar: ${ticket.combinedOdds.toFixed(2)} \xB7 odds wajar: ${ticket.fairOdds.toFixed(2)}` + (ticket.priceImpact && ticket.priceImpact.uplift > 1e-3 ? ` \xB7 dengan harga terbaik: ${ticket.priceImpact.bestCombined.toFixed(2)}` : "")
-  );
+  lines.push(`\u{1F4CC} PILIHAN LEG TUNGGAL \u2014 ${picks.legs.length} leg terkuat hari ini`);
+  lines.push("Sistem tidak lagi menyusun parlay. Padukan sendiri bila mau \u2014 tabel harga memadukannya ada di bawah.");
   lines.push("");
-  ticket.legs.forEach((leg, i) => {
+  picks.legs.forEach((leg, i) => {
     const hunt = leg.priceHunt;
     const best = hunt && hunt.uplift > 1e-3 ? ` \u2192 terbaik @${hunt.bestOdds.toFixed(2)} (${hunt.bestBookmaker})` : "";
     const match = leg.homeTeam && leg.awayTeam ? `${leg.homeTeam} vs ${leg.awayTeam}` : leg.league;
-    const isBoosterLeg2 = ticket.boosterMarketKey != null && leg.marketKey === ticket.boosterMarketKey && leg.fixtureId === ticket.legs.find((l) => l.marketKey === ticket.boosterMarketKey)?.fixtureId;
     lines.push(
-      `${i + 1}. ${match}${isBoosterLeg2 ? " \u2B50 PENGUAT" : ""}
+      `${i + 1}. ${match}
    ${leg.displayLabel} @${leg.selection.odds.toFixed(2)}${leg.bookmaker ? leg.bookmaker === "M88" ? ` (${leg.bookmaker})` : ` (acuan ${leg.bookmaker} \xB7 odds di aplikasi bisa berbeda)` : ""}${best}
-   ${leg.league} \xB7 pasar ${pct2(leg.pUsed)} \xB7 ${leg.character}` + (leg.contextRisk && leg.contextRisk.level !== "tidak-diketahui" ? ` \xB7 konteks ${leg.contextRisk.level}` : "") + (hunt?.drift === "menjauh" ? " \xB7 \u26A0\uFE0F harga menjauh" : "") + (leg.substitutionHint ? `
+   ${leg.league} \xB7 pasar ${pct2(leg.pUsed)} \xB7 ${leg.character}` + (leg.contextRisk && leg.contextRisk.level !== "tidak-diketahui" ? ` \xB7 konteks ${leg.contextRisk.level}${leg.contextRisk.level === "tinggi" ? " \u26A0" : ""}` : "") + (hunt?.drift === "menjauh" ? " \xB7 \u26A0\uFE0F harga menjauh" : "") + (leg.substitutionHint ? `
    \u21AA ${leg.substitutionHint}` : "")
     );
   });
-  const warnings = ticket.notes.filter((n) => n.includes("rapuh") || n.includes("TINGGI") || n.includes("tidak tercapai"));
-  if (warnings.length > 0) {
+  if (picks.combine.length > 0) {
     lines.push("");
-    for (const w of warnings) lines.push(`\u26A0\uFE0F ${w}`);
+    lines.push("Bila leg teratas dipadukan (peluang dari pasar, bukan janji):");
+    for (const row of picks.combine) {
+      lines.push(
+        ` \xB7 ${row.legs} leg: odds ${row.combinedOdds.toFixed(2)} (wajar ${row.fairOdds.toFixed(2)}) \xB7 peluang ${(row.pCombined * 100).toFixed(1)}% \u2014 kalah \xB1${Math.max(1, Math.round(1 / Math.max(row.pCombined, 1e-3)) - 1)} dari ${Math.max(1, Math.round(1 / Math.max(row.pCombined, 1e-3)))} kali adalah wajar`
+      );
+    }
   }
   lines.push("");
-  lines.push("Peluang dihitung dari probabilitas fair pasar, bukan janji. EV vs bandar wajar negatif karena margin menumpuk per leg.");
+  lines.push("Catatan leg tunggal produksi: 276 dari 391 leg settled menang (70,6%). Itu catatan per leg \u2014 bukan jaminan, dan memadukannya melipatgandakan peluang kalah seperti tabel di atas.");
   lines.push(`Dibuat ${generatedAt.toLocaleString("id-ID", { timeZone: "Asia/Makassar" })} WITA`);
   return lines.join("\n");
-}
-function formatVariantsMessage(variants, generatedAt = /* @__PURE__ */ new Date()) {
-  const parts = [];
-  if (variants.utama) parts.push(formatTicketMessage(variants.utama, generatedAt));
-  if (variants.booster) parts.push(formatTicketMessage(variants.booster, generatedAt));
-  else if (variants.variantNotes["booster"]) parts.push(`\u{1F680} PARLAY BOOSTER \u2014 tidak disusun: ${variants.variantNotes["booster"]}`);
-  if (variants.jackpot) parts.push(formatTicketMessage(variants.jackpot, generatedAt));
-  else if (variants.variantNotes["jackpot"]) parts.push(`\u{1F48E} PARLAY JACKPOT \u2014 tidak disusun: ${variants.variantNotes["jackpot"]}`);
-  return parts.join("\n\n\u2014\u2014\u2014\u2014\u2014\u2014\u2014\u2014\u2014\u2014\u2014\u2014\n\n");
 }
 var pct2;
 var init_telegram_format = __esm({
@@ -77839,6 +77829,7 @@ __export(market_first_exports, {
   EXECUTION_BOOKMAKER: () => EXECUTION_BOOKMAKER,
   buildMarketFirstTicket: () => buildMarketFirstTicket,
   buildParlayVariants: () => buildParlayVariants,
+  buildSingleLegPicks: () => buildSingleLegPicks,
   classifyLeg: () => classifyLeg
 });
 function classifyLeg(selection) {
@@ -78023,6 +78014,29 @@ function buildMarketFirstTicket(candidates2, options = {}) {
   const reaching = attempts.filter((a) => a.combinedOdds >= targetOdds);
   const chosen = reaching.length > 0 ? reaching.sort((a, b) => b.pCombined - a.pCombined)[0] : attempts.sort((a, b) => b.pCombined - a.pCombined)[0];
   return finalizeTicket(chosen, targetOdds, qualityNote(excludedWorthless, minOdds, maxMarketProb));
+}
+function buildSingleLegPicks(candidates2, options = {}) {
+  const minOdds = options.minOdds ?? 1.25;
+  const maxMarketProb = options.maxMarketProb ?? 0.9;
+  const { pool, excludedWorthless, gatedLegs } = preparePool(candidates2, options, {
+    minProb: options.minMarketProb ?? 0.55,
+    maxProb: maxMarketProb,
+    minOdds
+  });
+  const legs = pool.slice(0, Math.max(1, options.limit ?? 12));
+  const combine = [];
+  for (const size of [3, 4, 5, 6]) {
+    if (pool.length < size) break;
+    const attempt = evaluateLegs(pool.slice(0, size), options.seed);
+    combine.push({
+      legs: size,
+      combinedOdds: attempt.combinedOdds,
+      pCombined: attempt.pCombined,
+      fairOdds: attempt.pCombined > 0 ? 1 / attempt.pCombined : Infinity,
+      evVsBook: attempt.evVsBook
+    });
+  }
+  return { legs, poolSize: pool.length, gatedLegs, excludedWorthless, combine };
 }
 function isBoosterLeg(leg) {
   return leg.selection.odds >= 1.85 && leg.selection.odds <= 2.3 && leg.pUsed >= 0.48 && leg.pUsed < 0.55 && leg.character === "didukung-statistik";
@@ -78506,6 +78520,8 @@ var init_price_hunt_live = __esm({
 var ticket_recorder_exports = {};
 __export(ticket_recorder_exports, {
   RECORDER_GENERATED_BY: () => RECORDER_GENERATED_BY,
+  SINGLE_LEG_GENERATED_BY: () => SINGLE_LEG_GENERATED_BY,
+  recordSingleLegPicks: () => recordSingleLegPicks,
   recordVariantTickets: () => recordVariantTickets,
   ticketSignature: () => ticketSignature
 });
@@ -78642,7 +78658,82 @@ async function recordVariantTickets(variants, options = {}) {
   }
   return result2;
 }
-var RECORDER_GENERATED_BY, VARIANT_TITLES;
+async function recordSingleLegPicks(legs, options = {}) {
+  const supabase2 = options.supabase ?? supabase;
+  const now = options.now ?? /* @__PURE__ */ new Date();
+  const result2 = { recorded: [], skipped: [] };
+  if (!supabase2) {
+    return {
+      recorded: [],
+      skipped: legs.map((leg) => ({
+        fixtureId: leg.fixtureId,
+        marketKey: leg.marketKey,
+        reason: "Supabase tidak terkonfigurasi"
+      }))
+    };
+  }
+  const { data: todays } = await supabase2.from("parlays").select("id").eq("generated_by", SINGLE_LEG_GENERATED_BY).gte("created_at", startOfTodayIso(now));
+  const seen = /* @__PURE__ */ new Set();
+  if (todays && todays.length > 0) {
+    const ids = todays.map((row) => row.id);
+    const { data: todaysLegs } = await supabase2.from("parlay_legs").select("parlay_id, fixture_id, market, selection").in("parlay_id", ids);
+    const { marketKeyForLabel: marketKeyForLabel2 } = await Promise.resolve().then(() => (init_llm_ledger(), llm_ledger_exports));
+    const { marketKeyForFriendlyLabel: marketKeyForFriendlyLabel2 } = await Promise.resolve().then(() => (init_market_label(), market_label_exports));
+    for (const leg of todaysLegs ?? []) {
+      const marketKey2 = marketKeyForFriendlyLabel2(leg.selection ?? leg.market) ?? marketKeyForLabel2(leg.selection ?? leg.market);
+      if (marketKey2) seen.add(`${Number(leg.fixture_id)}:${marketKey2}`);
+    }
+  }
+  const dateLabel = now.toLocaleDateString("id-ID", { day: "numeric", month: "numeric", year: "numeric" });
+  for (const leg of legs) {
+    const signature = `${leg.fixtureId}:${leg.marketKey}`;
+    if (seen.has(signature)) {
+      result2.skipped.push({ fixtureId: leg.fixtureId, marketKey: leg.marketKey, reason: "Leg sama sudah tercatat hari ini" });
+      continue;
+    }
+    const { data: parlay, error: parlayError } = await supabase2.from("parlays").insert({
+      parlay_name: `Leg Tunggal \u2014 ${dateLabel}`,
+      legs_count: 1,
+      combined_odds: leg.selection.odds,
+      win_probability: leg.pUsed,
+      expected_value: leg.pUsed * leg.selection.odds - 1,
+      avg_confidence: null,
+      status: "active",
+      delivery_status: options.deliveryStatus ?? "manual",
+      delivery_reason: options.deliveryReason ?? null,
+      generated_by: SINGLE_LEG_GENERATED_BY,
+      leagues_count: leg.league ? 1 : 0,
+      countries_count: leg.league ? 1 : 0,
+      reasoning: leg.characterNote.slice(0, 900),
+      created_at: now.toISOString(),
+      updated_at: now.toISOString()
+    }).select("id").single();
+    if (parlayError || !parlay?.id) {
+      result2.skipped.push({ fixtureId: leg.fixtureId, marketKey: leg.marketKey, reason: `Gagal menyimpan: ${parlayError?.message ?? "tidak ada id"}` });
+      continue;
+    }
+    const { error: legsError } = await supabase2.from("parlay_legs").insert({
+      parlay_id: parlay.id,
+      prediction_id: null,
+      fixture_id: leg.fixtureId,
+      leg_order: 1,
+      market: leg.displayLabel,
+      selection: leg.displayLabel,
+      odds: leg.selection.odds,
+      probability: leg.pUsed,
+      confidence: null,
+      result: null
+    });
+    if (legsError) {
+      result2.skipped.push({ fixtureId: leg.fixtureId, marketKey: leg.marketKey, reason: `Tersimpan tanpa leg: ${legsError.message}` });
+      continue;
+    }
+    seen.add(signature);
+    result2.recorded.push({ fixtureId: leg.fixtureId, marketKey: leg.marketKey, parlayId: String(parlay.id) });
+  }
+  return result2;
+}
+var RECORDER_GENERATED_BY, VARIANT_TITLES, SINGLE_LEG_GENERATED_BY;
 var init_ticket_recorder = __esm({
   "src/services/ticket-recorder.ts"() {
     "use strict";
@@ -78658,6 +78749,7 @@ var init_ticket_recorder = __esm({
       booster: "Tiket Booster",
       jackpot: "Tiket Jackpot"
     };
+    SINGLE_LEG_GENERATED_BY = "MARKET_FIRST_SINGLE";
   }
 });
 
@@ -78665,6 +78757,7 @@ var init_ticket_recorder = __esm({
 var telegram_notify_exports = {};
 __export(telegram_notify_exports, {
   buildLiveMarketFirstTicket: () => buildLiveMarketFirstTicket,
+  buildLiveSingleLegPicks: () => buildLiveSingleLegPicks,
   deliveryStatusForSend: () => deliveryStatusForSend,
   notifyParlayViaTelegram: () => notifyParlayViaTelegram,
   sendTelegramMessage: () => sendTelegramMessage
@@ -78672,6 +78765,26 @@ __export(telegram_notify_exports, {
 function deliveryStatusForSend(sent, configured) {
   if (sent) return "sent";
   return configured ? "send_failed" : "not_configured";
+}
+async function buildLiveSingleLegPicks() {
+  if (!supabase) return null;
+  let selectionRows;
+  let meta;
+  try {
+    const loaded = await loadUpcomingSelectionRows(supabase);
+    selectionRows = loaded.rows;
+    meta = loaded.meta;
+  } catch (error) {
+    logger.warn({ error }, "[TELEGRAM] gagal membaca ledger");
+    return null;
+  }
+  if (selectionRows.length === 0) return null;
+  const candidates2 = candidatesFromSelectionRows(selectionRows, meta, { requirePassing: false });
+  const contextByCandidate = await computeContextForCandidates(
+    candidates2.map((c) => ({ fixtureId: c.fixtureId, marketKey: c.marketKey }))
+  );
+  const picks = buildSingleLegPicks(candidates2, { contextByCandidate });
+  return picks.legs.length > 0 ? picks : null;
 }
 async function buildLiveMarketFirstTicket() {
   if (!supabase) return null;
@@ -78721,9 +78834,9 @@ async function sendTelegramMessage(text) {
 async function notifyParlayViaTelegram() {
   const startedAt = /* @__PURE__ */ new Date();
   const { recordJobRun: recordJobRun2 } = await Promise.resolve().then(() => (init_job_runs(), job_runs_exports));
-  const variants = await buildLiveMarketFirstTicket();
-  if (!variants) {
-    const reason = "Tidak ada tiket pasar-dulu yang bisa disusun dari ledger saat ini.";
+  const picks = await buildLiveSingleLegPicks();
+  if (!picks) {
+    const reason = "Tidak ada leg tunggal yang lolos gerbang dari ledger saat ini.";
     await recordJobRun2({
       job: "notify-parlay",
       source: "telegram-notify",
@@ -78733,25 +78846,36 @@ async function notifyParlayViaTelegram() {
     });
     return { sent: false, reason, deliveryStatus: "no_ticket" };
   }
-  for (const ticket of [variants.utama, variants.booster, variants.jackpot]) {
-    if (ticket) await enrichTicketWithPriceHunt(ticket);
+  for (const leg of picks.legs) {
+    const wrapper = {
+      legs: [leg],
+      combinedOdds: leg.selection.odds,
+      pCombined: leg.pUsed,
+      fairOdds: leg.pUsed > 0 ? 1 / leg.pUsed : Infinity,
+      evVsBook: leg.pUsed * leg.selection.odds - 1,
+      marginPaid: null,
+      targetOdds: 0,
+      targetReached: false,
+      notes: []
+    };
+    await enrichTicketWithPriceHunt(wrapper);
   }
   const configured = Boolean(process.env["TELEGRAM_BOT_TOKEN"] && process.env["TELEGRAM_CHAT_ID"]);
-  const result2 = await sendTelegramMessage(formatVariantsMessage(variants));
+  const result2 = await sendTelegramMessage(formatSingleLegsMessage(picks));
   const deliveryStatus = deliveryStatusForSend(result2.sent, configured);
-  let recordedVariants = [];
+  let recordedLegs = [];
   let recordError = null;
   try {
-    const { recordVariantTickets: recordVariantTickets2 } = await Promise.resolve().then(() => (init_ticket_recorder(), ticket_recorder_exports));
-    const recorded = await recordVariantTickets2(variants, {
+    const { recordSingleLegPicks: recordSingleLegPicks2 } = await Promise.resolve().then(() => (init_ticket_recorder(), ticket_recorder_exports));
+    const recorded = await recordSingleLegPicks2(picks.legs, {
       deliveryStatus,
       deliveryReason: result2.reason.slice(0, 300)
     });
-    recordedVariants = recorded.recorded.map((r) => r.variant);
-    logger.info({ recorded: recordedVariants, deliveryStatus }, "[TELEGRAM] Tiket tercatat sebagai snapshot");
+    recordedLegs = recorded.recorded.map((r) => `${r.fixtureId}:${r.marketKey}`);
+    logger.info({ recorded: recordedLegs.length, deliveryStatus }, "[TELEGRAM] Pilihan leg tunggal tercatat");
   } catch (err) {
     recordError = err instanceof Error ? err.message : String(err);
-    logger.warn({ recordError }, "[TELEGRAM] Gagal mencatat tiket (notifikasi sudah diproses)");
+    logger.warn({ recordError }, "[TELEGRAM] Gagal mencatat leg tunggal (notifikasi sudah diproses)");
   }
   await recordJobRun2({
     job: "notify-parlay",
@@ -78760,14 +78884,16 @@ async function notifyParlayViaTelegram() {
     summary: {
       reason: result2.reason,
       deliveryStatus,
-      recorded: recordedVariants,
+      mode: "single-legs",
+      legs: picks.legs.length,
+      recorded: recordedLegs,
       ...recordError ? { recordError } : {}
     },
     error: recordError,
     startedAt
   });
-  const main = variants.utama ?? variants.booster ?? variants.jackpot;
-  return { ...result2, legs: main.legs.length, combinedOdds: main.combinedOdds, deliveryStatus, recorded: recordedVariants };
+  const top = picks.legs[0];
+  return { ...result2, legs: picks.legs.length, combinedOdds: top.selection.odds, deliveryStatus, recorded: recordedLegs };
 }
 var init_telegram_notify = __esm({
   "src/services/telegram-notify.ts"() {
@@ -88655,6 +88781,121 @@ function validateStatPayload(statType, statData) {
 // src/routes/stats-ingest.ts
 init_team_stats_merge();
 init_stats_integrity();
+
+// src/lib/ingest-stat-guard.ts
+function isMeaningful2(value) {
+  if (value == null) return false;
+  if (typeof value === "string") return value.trim().length > 0 && value.trim() !== "-";
+  if (typeof value === "number") return Number.isFinite(value);
+  return false;
+}
+function pureNumber(value) {
+  if (typeof value === "number") return Number.isFinite(value) ? value : null;
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  if (!/^[+-]?\d+(?:\.\d+)?$/.test(trimmed)) return null;
+  const parsed = Number(trimmed);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+function allowsNegative(metric) {
+  const m = metric.toLowerCase();
+  return m.includes("gd") || m.includes("advantage") || m.includes("actual");
+}
+var RECORD_LIKE = /^\d+\s*-\s*\d+\s*-\s*\d+$/;
+function detectGenericCorruption(statData) {
+  for (const [metric, value] of Object.entries(statData)) {
+    if (!isMeaningful2(value) || typeof value !== "string") continue;
+    if (RECORD_LIKE.test(value.trim())) continue;
+    const negativeAllowed = allowsNegative(metric);
+    const percentages = [...value.matchAll(/(-?\d+(?:\.\d+)?)\s*%/g)].map((m) => Number(m[1]));
+    for (const pct3 of percentages) {
+      if (!negativeAllowed && pct3 < 0) return `metrik "${metric}" berisi persentase negatif "${value}"`;
+      if (!negativeAllowed && pct3 > 100) return `metrik "${metric}" berisi persentase di atas 100% "${value}"`;
+    }
+    if (!negativeAllowed && percentages.length === 0) {
+      const numbers = [...value.matchAll(/[-+]?\d+(?:\.\d+)?/g)].map((m) => Number(m[0]));
+      if (numbers.some((n) => Number.isFinite(n) && n < 0)) {
+        return `metrik "${metric}" berisi angka negatif "${value}"`;
+      }
+    }
+  }
+  return null;
+}
+var FORM_PERCENT_METRICS = ["CS", "FTS", "BTTS", "Over 2.5"];
+var FORM_INTEGER_METRICS = ["MP", "W", "D", "L", "GF", "GA", "GD", "Pts"];
+function detectFormCorruption(statData) {
+  for (const metric of FORM_INTEGER_METRICS) {
+    const value = statData[metric];
+    if (!isMeaningful2(value)) continue;
+    const parsed = pureNumber(value);
+    if (parsed === null) {
+      return `stats_team_form.${metric} bukan angka ("${String(value)}") \u2014 kemungkinan kolom tertukar`;
+    }
+    if (!Number.isInteger(parsed)) {
+      return `stats_team_form.${metric} bukan bilangan bulat ("${String(value)}") \u2014 kemungkinan kolom tertukar`;
+    }
+    if (metric !== "GD" && parsed < 0) {
+      return `stats_team_form.${metric} negatif ("${String(value)}") \u2014 kemungkinan kolom tertukar`;
+    }
+  }
+  for (const metric of FORM_PERCENT_METRICS) {
+    const value = statData[metric];
+    if (!isMeaningful2(value) || typeof value !== "string") continue;
+    const trimmed = value.trim();
+    if (!/^\d+(?:\.\d+)?%$/.test(trimmed)) {
+      return `stats_team_form.${metric} bukan persentase ("${trimmed}") \u2014 kemungkinan kolom tertukar`;
+    }
+  }
+  const num3 = (metric) => pureNumber(statData[metric]);
+  const mp = num3("MP"), w = num3("W"), d = num3("D"), l = num3("L");
+  const gf = num3("GF"), ga = num3("GA"), gd = num3("GD");
+  const pts = num3("Pts"), ppg = pureNumber(statData["PPG"]);
+  if (isMeaningful2(statData["PPG"])) {
+    if (ppg === null) {
+      return `stats_team_form.PPG bukan angka ("${String(statData["PPG"])}") \u2014 kemungkinan kolom tertukar`;
+    }
+    if (ppg < 0 || ppg > 3) {
+      return `stats_team_form.PPG di luar rentang 0\u20133 ("${String(statData["PPG"])}")`;
+    }
+  }
+  if (pts !== null && w !== null && d !== null && pts !== 3 * w + d) {
+    return `stats_team_form tidak konsisten: Pts=${pts} tetapi 3\xB7W+D=${3 * w + d} (W=${w}, D=${d}) \u2014 kemungkinan kolom tertukar`;
+  }
+  if (gd !== null && gf !== null && ga !== null && gd !== gf - ga) {
+    return `stats_team_form tidak konsisten: GD=${gd} tetapi GF\u2212GA=${gf - ga} (GF=${gf}, GA=${ga}) \u2014 kemungkinan kolom tertukar`;
+  }
+  if (mp !== null && w !== null && d !== null && l !== null && w + d + l > mp) {
+    return `stats_team_form tidak konsisten: W+D+L=${w + d + l} melebihi MP=${mp}`;
+  }
+  if (ppg !== null && pts !== null && mp !== null && mp > 0 && Math.abs(ppg - pts / mp) > 0.02) {
+    return `stats_team_form tidak konsisten: PPG=${ppg} tetapi Pts/MP=${(pts / mp).toFixed(2)} \u2014 kemungkinan kolom tertukar`;
+  }
+  const last6 = statData["Last 6"];
+  if (isMeaningful2(last6) && typeof last6 === "string") {
+    const tokens = last6.trim().split(/\s+/);
+    if (!tokens.every((t) => /^[WDL]$/i.test(t))) {
+      return `stats_team_form."Last 6" bukan urutan W/D/L ("${last6}")`;
+    }
+    if (mp !== null && tokens.length === mp && w !== null && d !== null && l !== null) {
+      const count = (letter) => tokens.filter((t) => t.toUpperCase() === letter).length;
+      if (count("W") !== w || count("D") !== d || count("L") !== l) {
+        return `stats_team_form tidak konsisten: "Last 6" (${last6}) tidak cocok dengan W=${w}/D=${d}/L=${l}`;
+      }
+    }
+  }
+  return null;
+}
+function isCupCompetitionSlug(slug) {
+  const s = slug.toLowerCase();
+  return s.startsWith("uefa-") || s.startsWith("international-") || /(cup|pokal|copa|taca|knvb|dfb|coupe)/.test(s);
+}
+function detectCorruptStatBlock(statType, statData) {
+  const meaningful = Object.values(statData).some(isMeaningful2);
+  if (!meaningful) return null;
+  return detectGenericCorruption(statData) ?? (statType === "stats_team_form" ? detectFormCorruption(statData) : null);
+}
+
+// src/routes/stats-ingest.ts
 var router8 = (0, import_express8.Router)();
 function requireApiKey(req, res, next) {
   const configuredKey = process.env["EXTENSION_API_KEY"];
@@ -88731,12 +88972,25 @@ async function upsertTeamStat(leagueSlug, season, teamName, statType, statData, 
     if (existingValue !== null && existingValue !== void 0) payload[column] = existingValue;
   }
   const existingStat = sanitizedExisting[statType];
-  payload[statType] = {
+  payload[statType] = statType === "stats_team_form" ? { ...statData } : {
     ...existingStat && typeof existingStat === "object" && !Array.isArray(existingStat) ? existingStat : {},
     ...statData
   };
   if (target && existingId) {
-    const { error } = await supabase.from("team_season_stats").update(payload).eq("id", existingId);
+    let { error } = await supabase.from("team_season_stats").update(payload).eq("id", existingId);
+    if (error) {
+      logger.warn(
+        { leagueSlug, season, teamName: displayTeam, statType, error: error.message },
+        "Ingest: update penuh gagal, ulangi dengan payload minimal"
+      );
+      ({ error } = await supabase.from("team_season_stats").update({
+        league_slug: leagueSlug,
+        season,
+        team_name: displayTeam,
+        updated_at: payload.updated_at,
+        [statType]: payload[statType]
+      }).eq("id", existingId));
+    }
     if (error) {
       return { success: false, error: error.message };
     }
@@ -88744,7 +88998,20 @@ async function upsertTeamStat(leagueSlug, season, teamName, statType, statData, 
     if (snapshotIndex >= 0) existingRows[snapshotIndex] = { ...existingRows[snapshotIndex], ...payload };
     else existingRows.push({ id: existingId, ...payload });
   } else {
-    const { data: inserted, error } = await supabase.from("team_season_stats").insert(payload).select("id").maybeSingle();
+    let { data: inserted, error } = await supabase.from("team_season_stats").insert(payload).select("id").maybeSingle();
+    if (error) {
+      logger.warn(
+        { leagueSlug, season, teamName: displayTeam, statType, error: error.message },
+        "Ingest: insert penuh gagal, ulangi dengan payload minimal"
+      );
+      ({ data: inserted, error } = await supabase.from("team_season_stats").insert({
+        league_slug: leagueSlug,
+        season,
+        team_name: displayTeam,
+        updated_at: payload.updated_at,
+        [statType]: payload[statType]
+      }).select("id").maybeSingle());
+    }
     if (error) {
       return { success: false, error: error.message };
     }
@@ -88838,7 +89105,7 @@ router8.post("/stats/ingest", requireApiKey, async (req, res) => {
       }
       existingStatsRows.push(...loadedRows ?? []);
     }
-    const isCupLeague = (slug) => slug.startsWith("uefa-") || slug.startsWith("international-");
+    const isCupLeague = isCupCompetitionSlug;
     const foreignTeamLeagues = /* @__PURE__ */ new Map();
     if (!isCupLeague(leagueSlug)) {
       const { data: foreignRows, error: foreignError } = await supabase.from("team_season_stats").select("team_name, league_slug").eq("season", normalizedSeason).neq("league_slug", leagueSlug).limit(1e3);
@@ -88883,6 +89150,16 @@ router8.post("/stats/ingest", requireApiKey, async (req, res) => {
         });
         continue;
       }
+      const corruption = detectCorruptStatBlock(statType, statData);
+      if (corruption) {
+        results.push({
+          team: rawName,
+          success: false,
+          error: `blok ${statType} korup: ${corruption}`,
+          warnings: [`tidak ditulis \u2014 periksa pemetaan kolom di ekstensi`]
+        });
+        continue;
+      }
       if (nothingUsable) {
         results.push({
           team: rawName,
@@ -88892,7 +89169,12 @@ router8.post("/stats/ingest", requireApiKey, async (req, res) => {
         });
         continue;
       }
-      const foreignLeague = [teamIdentityKey(rawName), teamIdentityKey(rawName, leagueSlug)].map((key) => foreignTeamLeagues.get(key)).find(Boolean);
+      const alreadyInTargetLeague = findEquivalentTeamStatsRows(
+        existingStatsRows,
+        canonicalTeamName(rawName, leagueSlug),
+        leagueSlug
+      ).length > 0;
+      const foreignLeague = alreadyInTargetLeague ? void 0 : [teamIdentityKey(rawName), teamIdentityKey(rawName, leagueSlug)].map((key) => foreignTeamLeagues.get(key)).find(Boolean);
       if (foreignLeague) {
         results.push({
           team: rawName,
@@ -90156,6 +90438,8 @@ router12.get("/parlays/compose-preview", async (req, res) => {
       marketFirstCandidates.map((c) => ({ fixtureId: c.fixtureId, marketKey: c.marketKey }))
     );
     const variantsRaw = buildParlayVariants2(marketFirstCandidates, { contextByCandidate });
+    const { buildSingleLegPicks: buildSingleLegPicks2 } = await Promise.resolve().then(() => (init_market_first(), market_first_exports));
+    const singleLegs = buildSingleLegPicks2(marketFirstCandidates, { contextByCandidate });
     const { classifyLeg: classifyLeg2 } = await Promise.resolve().then(() => (init_market_first(), market_first_exports));
     const { marketKeyForLabel: marketKeyForLabel2 } = await Promise.resolve().then(() => (init_llm_ledger(), llm_ledger_exports));
     const { friendlyMarketLabel: friendlyMarketLabel2 } = await Promise.resolve().then(() => (init_market_label(), market_label_exports));
@@ -90226,7 +90510,7 @@ router12.get("/parlays/compose-preview", async (req, res) => {
       jackpot: variantsRaw.jackpot ? await enrichTicketWithPriceHunt2(variantsRaw.jackpot) : null
     };
     const marketFirst = variants.utama;
-    res.json({ ...composition, marketFirst, variants, scanPicks, ledgerRows: selectionRows.length });
+    res.json({ ...composition, marketFirst, variants, singleLegs, scanPicks, ledgerRows: selectionRows.length });
   } catch (err) {
     logger.error({ err }, "Gagal menyusun pratinjau komposisi parlay");
     res.status(500).json({ error: "Gagal menyusun pratinjau komposisi parlay" });

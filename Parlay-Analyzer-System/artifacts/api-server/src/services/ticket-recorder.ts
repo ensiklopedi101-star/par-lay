@@ -27,7 +27,7 @@
 
 import { supabase as defaultSupabase } from "../lib/supabase-client";
 import { logger } from "../lib/logger";
-import type { ParlayVariants, VariantTicket } from "../lib/quant/market-first";
+import type { MarketFirstLeg, ParlayVariants, VariantTicket } from "../lib/quant/market-first";
 
 type SupabaseLike = typeof defaultSupabase;
 
@@ -239,5 +239,121 @@ export async function recordVariantTickets(
     logger.info({ variant, parlayId: parlay.id, legs: ticket.legs.length }, "[TICKET-RECORDER] Tiket tercatat");
   }
 
+  return result;
+}
+
+/* ═══════════════════ Leg tunggal (keputusan pemilik 13 Des 2026) ═══════════════════
+ * Sistem berhenti mencatat parlay jadi; yang dicatat adalah pilihan leg
+ * tunggal harian, masing-masing sebagai baris 1-leg di `parlays`
+ * (generated_by = MARKET_FIRST_SINGLE) agar catatan per leg tetap bisa
+ * diaudit: settle berjalan lewat jalur yang sama persis (leg manual
+ * dievaluasi dari skor akhir), dan laporan bisa menjawab "pilihan leg
+ * tunggal kita sebenarnya seakurat apa?" tanpa tercampur statistik
+ * parlay. Pemilik memadukan sendiri di luar sistem. */
+
+export const SINGLE_LEG_GENERATED_BY = "MARKET_FIRST_SINGLE";
+
+export interface RecordSingleLegsResult {
+  recorded: Array<{ fixtureId: number; marketKey: string; parlayId: string }>;
+  skipped: Array<{ fixtureId: number; marketKey: string; reason: string }>;
+}
+
+export async function recordSingleLegPicks(
+  legs: MarketFirstLeg[],
+  options: {
+    supabase?: SupabaseLike;
+    now?: Date;
+    deliveryStatus?: string;
+    deliveryReason?: string;
+  } = {},
+): Promise<RecordSingleLegsResult> {
+  const supabase = options.supabase ?? defaultSupabase;
+  const now = options.now ?? new Date();
+  const result: RecordSingleLegsResult = { recorded: [], skipped: [] };
+  if (!supabase) {
+    return {
+      recorded: [],
+      skipped: legs.map((leg) => ({
+        fixtureId: leg.fixtureId,
+        marketKey: leg.marketKey,
+        reason: "Supabase tidak terkonfigurasi",
+      })),
+    };
+  }
+
+  /* Anti-duplikat per hari: fixture:marketKey yang sudah tercatat hari
+   * ini tidak dicatat ulang (panel/notifikasi boleh berjalan berkali-kali). */
+  const { data: todays } = await supabase
+    .from("parlays")
+    .select("id")
+    .eq("generated_by", SINGLE_LEG_GENERATED_BY)
+    .gte("created_at", startOfTodayIso(now));
+  const seen = new Set<string>();
+  if (todays && todays.length > 0) {
+    const ids = (todays as Array<{ id: string }>).map((row) => row.id);
+    const { data: todaysLegs } = await supabase
+      .from("parlay_legs")
+      .select("parlay_id, fixture_id, market, selection")
+      .in("parlay_id", ids);
+    const { marketKeyForLabel } = await import("../lib/llm-ledger");
+    const { marketKeyForFriendlyLabel } = await import("../lib/quant/market-label");
+    for (const leg of (todaysLegs ?? []) as Array<{ fixture_id: number | string; market: string | null; selection: string | null }>) {
+      const marketKey = marketKeyForFriendlyLabel(leg.selection ?? leg.market)
+        ?? marketKeyForLabel(leg.selection ?? leg.market);
+      if (marketKey) seen.add(`${Number(leg.fixture_id)}:${marketKey}`);
+    }
+  }
+
+  const dateLabel = now.toLocaleDateString("id-ID", { day: "numeric", month: "numeric", year: "numeric" });
+  for (const leg of legs) {
+    const signature = `${leg.fixtureId}:${leg.marketKey}`;
+    if (seen.has(signature)) {
+      result.skipped.push({ fixtureId: leg.fixtureId, marketKey: leg.marketKey, reason: "Leg sama sudah tercatat hari ini" });
+      continue;
+    }
+    const { data: parlay, error: parlayError } = await supabase
+      .from("parlays")
+      .insert({
+        parlay_name: `Leg Tunggal — ${dateLabel}`,
+        legs_count: 1,
+        combined_odds: leg.selection.odds,
+        win_probability: leg.pUsed,
+        expected_value: leg.pUsed * leg.selection.odds - 1,
+        avg_confidence: null,
+        status: "active",
+        delivery_status: options.deliveryStatus ?? "manual",
+        delivery_reason: options.deliveryReason ?? null,
+        generated_by: SINGLE_LEG_GENERATED_BY,
+        leagues_count: leg.league ? 1 : 0,
+        countries_count: leg.league ? 1 : 0,
+        reasoning: leg.characterNote.slice(0, 900),
+        created_at: now.toISOString(),
+        updated_at: now.toISOString(),
+      })
+      .select("id")
+      .single();
+    if (parlayError || !parlay?.id) {
+      result.skipped.push({ fixtureId: leg.fixtureId, marketKey: leg.marketKey, reason: `Gagal menyimpan: ${parlayError?.message ?? "tidak ada id"}` });
+      continue;
+    }
+    const { error: legsError } = await supabase.from("parlay_legs").insert({
+      parlay_id: parlay.id,
+      prediction_id: null,
+      fixture_id: leg.fixtureId,
+      leg_order: 1,
+      market: leg.displayLabel,
+      selection: leg.displayLabel,
+      odds: leg.selection.odds,
+      probability: leg.pUsed,
+      confidence: null,
+      result: null,
+    });
+    if (legsError) {
+      result.skipped.push({ fixtureId: leg.fixtureId, marketKey: leg.marketKey, reason: `Tersimpan tanpa leg: ${legsError.message}` });
+      continue;
+    }
+    seen.add(signature);
+    result.recorded.push({ fixtureId: leg.fixtureId, marketKey: leg.marketKey, parlayId: String(parlay.id) });
+  }
   return result;
 }

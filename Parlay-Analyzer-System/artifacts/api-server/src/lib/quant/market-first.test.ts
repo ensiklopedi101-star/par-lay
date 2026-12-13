@@ -128,3 +128,31 @@ describe("parlay variants", () => {
     assert.ok(v.variantNotes.jackpot && v.variantNotes.jackpot.length > 0);
   });
 });
+
+/* ── Leg tunggal (keputusan pemilik 13 Des 2026) ──────────────────────── */
+import { buildSingleLegPicks } from "./market-first";
+
+describe("buildSingleLegPicks", () => {
+  it("menyajikan leg terkuat satu per laga, terurut peluang menurun", () => {
+    const picks = buildSingleLegPicks([
+      candidate(1, { odds: 1.6, pMarket: 0.6, pFinal: 0.6, pModelOnly: 0.6 }),
+      candidate(1, { odds: 1.4, pMarket: 0.7, pFinal: 0.7, pModelOnly: 0.7 }, "lain"),
+      candidate(2, { odds: 1.5, pMarket: 0.65, pFinal: 0.65, pModelOnly: 0.65 }),
+      candidate(3, { odds: 2.2, pMarket: 0.44, pFinal: 0.44, pModelOnly: 0.44 }),
+    ]);
+    // fixture 1 hanya satu leg; kandidat 0.44 di bawah gerbang 0.55 gugur
+    assert.equal(picks.legs.length, 2);
+    assert.equal(new Set(picks.legs.map((l) => l.fixtureId)).size, 2);
+    assert.ok(picks.legs[0]!.pUsed >= picks.legs[1]!.pUsed);
+  });
+
+  it("tabel gabungan menunjukkan harga memadukan leg teratas", () => {
+    const many = Array.from({ length: 6 }, (_, i) =>
+      candidate(10 + i, { odds: 1.6, pMarket: 0.62, pFinal: 0.62, pModelOnly: 0.62 }));
+    const picks = buildSingleLegPicks(many);
+    const row4 = picks.combine.find((r) => r.legs === 4);
+    assert.ok(row4, "baris 4 leg harus ada");
+    assert.ok(row4!.combinedOdds > 6 && row4!.combinedOdds < 7, `odds ${row4!.combinedOdds}`);
+    assert.ok(row4!.pCombined < 0.2, `peluang gabungan ${row4!.pCombined} harus jauh di bawah leg tunggal 62%`);
+  });
+});
